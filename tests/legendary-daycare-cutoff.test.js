@@ -7,7 +7,7 @@
 //   - _legendaryTooOldForDaycare predicate semantics;
 //   - the cutoff constant matches 2026-10-12T00:00:00-07:00;
 //   - the Daycare built-in tag hides/refuses via the predicate;
-//   - getInventoryCreatures carries fromEgg + caughtAt (the normalized
+//   - _inventoryRecord carries fromEgg + caughtAt (the normalized
 //     object is what tag predicates see — a dropped field silently
 //     disables the rule).
 //
@@ -100,11 +100,12 @@ ok(toggleBody.indexOf('isInDaycare') >= 0,
   '3: refusal only blocks ADDING (removal still possible)');
 
 // ── 4. normalized inventory shape carries the fields ─────────────
-const norm = extract('function getInventoryCreatures(');
+// (getInventoryCreatures and findCreature both build it via _inventoryRecord.)
+const norm = extract('function _inventoryRecord(');
 ok(/\bfromEgg:\s*e\.fromEgg === true/.test(norm),
-  '4: getInventoryCreatures carries fromEgg (tag predicates run on this object)');
+  '4: _inventoryRecord carries fromEgg (tag predicates run on this object)');
 ok(/\bcaughtAt:\s*e\.caughtAt/.test(norm),
-  '4: getInventoryCreatures carries caughtAt');
+  '4: _inventoryRecord carries caughtAt');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

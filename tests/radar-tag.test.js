@@ -49,10 +49,17 @@ function normalize(records) {
     creatureName: () => 'Test Fusion',
     _perfMark: () => {},
     _invPerf: { fn: { getInventory: {} } },
+    _capStore: { byId: (id) => records.find((r) => r.id === id) || null },
   };
   vm.createContext(ctx);
   vm.runInContext(extract('function getInventoryCreatures'), ctx);
-  return vm.runInContext('getInventoryCreatures()', ctx);
+  vm.runInContext(extract('function _inventoryRecord'), ctx);
+  vm.runInContext(extract('function findCreature'), ctx);
+  const out = vm.runInContext('getInventoryCreatures()', ctx);
+  // findCreature builds the same object one record at a time (the detail
+  // page's tag chips run on it).
+  out.find1 = (id) => ctx.findCreature(id);
+  return out;
 }
 
 // ── A. spawnId round-trips through normalization (the dropped field) ──
@@ -65,6 +72,7 @@ function normalize(records) {
   ok(out[0].spawnId === 'E:1:2:3:0', 'A: evolved/radar spawnId preserved');
   ok(out[1].spawnId === '1355:1064:2973:0', 'A: normal spawnId preserved');
   ok(out[2].spawnId === null, 'A: egg (null spawnId) preserved');
+  ok(out.find1('c1').spawnId === 'E:1:2:3:0', 'A: findCreature carries spawnId too');
 }
 
 // ── B. Radar predicate now resolves correctly on the normalized object ──

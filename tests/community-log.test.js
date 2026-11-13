@@ -244,6 +244,7 @@ function fakePanel(ctx) {
     const g = {
       Object, Array, Map, Set, Math, String, Number, JSON, Promise,
       readCapturedCreatures: () => owned,
+      _capStore: { byId: (id) => owned.find((c) => c.id === id) || null },
       escapeHtml: (x) => String(x),
       virtualizeGrid: (o) => grids.push(o),
       readNicknames: () => ({}),

@@ -3187,7 +3187,7 @@
   // Tags applied to a single capture. Returns a fresh array (caller
   // can mutate without affecting storage).
   function getCreatureTags(id) {
-    const c = readCapturedCreatures().find((x) => x.id === id);
+    const c = _capStore.byId(id);
     if (!c || !Array.isArray(c.tags)) return [];
     return c.tags.slice();
   }
@@ -3245,7 +3245,15 @@
   // sprite (their original look — IDB still has that blob).
   function getInventoryCreatures() {
     const t0 = performance.now();
-    const out = readCapturedCreatures().map((e) => ({
+    const out = readCapturedCreatures().map(_inventoryRecord);
+    _perfMark(_invPerf.fn.getInventory, t0, { lastSize: out.length });
+    return out;
+  }
+  // One stored capture → the normalized object the UI works with (a
+  // fresh copy, so callers can mutate it freely). findCreature runs it
+  // on just the record it needs; getInventoryCreatures on all of them.
+  function _inventoryRecord(e) {
+    return {
       id: e.id,
       // Carry spawnId through so the 'Radar' built-in tag predicate
       // (spawnId starts with 'E:') can see it. Same trap as fromEgg below:
@@ -3283,9 +3291,7 @@
       name: creatureName(e),
       caughtAt: e.caughtAt,
       tags: Array.isArray(e.tags) ? e.tags.slice() : [],
-    }));
-    _perfMark(_invPerf.fn.getInventory, t0, { lastSize: out.length });
-    return out;
+    };
   }
 
   // Resolve a spawn's deterministic variantSeed (uniform [0,1)) to a
@@ -3359,9 +3365,18 @@
       commit() { _ensureLoaded(); _persistBulk(CSTORE_SEEN); },
       // One entry changed (or was deleted): journal just that entry.
       commitKey(key) { _ensureLoaded(); _persistSeenKey(key); },
+      // Entry count, for diagnostics only — O(N), never call it per read.
+      size() { return _map ? Object.keys(_map).length : 0; },
     };
   })();
   if (typeof window !== 'undefined') window._seenStore = _seenStore;
+  // The dump's size= for readSeenFusions, counted only when the dump reads
+  // it. Counting on every read made each isFusionSeen O(dex) — Object.keys
+  // over a 25k-key map, a fresh array per call.
+  // The no-op setter keeps a stray _perfMark({ lastSize }) from throwing.
+  Object.defineProperty(_invPerf.fn.readSeenFusions, 'lastSize', {
+    get: () => _seenStore.size(), set: () => {}, enumerable: true,
+  });
 
   // Both stores now exist — start the async IDB hydration (+ one-time
   // localStorage→IDB migration) immediately, at script-eval time. This is
@@ -3372,8 +3387,7 @@
   function readSeenFusions() {
     const t0 = performance.now();
     const out = _seenStore.get();
-    _perfMark(_invPerf.fn.readSeenFusions, t0,
-              { lastSize: Object.keys(out).length });
+    _perfMark(_invPerf.fn.readSeenFusions, t0);
     return out;
   }
   // `key` (optional): the ONE entry the caller changed. With it, only
@@ -6287,8 +6301,13 @@
   function displayName(c, nicks) {
     return (nicks || readNicknames())[c.id] || c.name;
   }
+  // O(1) through the store's id index. This used to normalize the whole
+  // collection and then .find one record — ~20 ms a call on Grak's iPhone
+  // at 60k captures, and the daycare / detail page call it many times a
+  // render (~2,500 calls in one session's dump).
   function findCreature(id) {
-    return getInventoryCreatures().find((c) => c.id === id) || null;
+    const e = _capStore.byId(id);
+    return e ? _inventoryRecord(e) : null;
   }
 
   const SORT_KEYS = new Set(['level', 'size', 'name', 'species', 'recent']);
@@ -14480,7 +14499,7 @@
     return null;
   }
   function _rawCapture(id) {
-    return readCapturedCreatures().find((e) => e && e.id === id) || null;
+    return _capStore.byId(id);
   }
   // Where and when a pokémon was caught, as its page shows it (time, map
   // spot, nearest POI, city): the known fields only, type-checked, since
@@ -16093,10 +16112,10 @@
       pushView({ view: 'statsDay', day: b.dataset.day })));
     box.querySelectorAll('[data-cap]').forEach((b) => b.addEventListener('click', () => {
       const id = b.dataset.cap;
-      if (readCapturedCreatures().some((c) => c && c.id === id)) showDetail(id, [{ id }], 0);
+      if (_capStore.byId(id)) showDetail(id, [{ id }], 0);
     }));
     box.querySelectorAll('img[data-art]').forEach((img) => {
-      const c = readCapturedCreatures().find((x) => x && x.id === img.dataset.art);
+      const c = _capStore.byId(img.dataset.art);
       if (!c) return;
       try { Promise.resolve(showCreatureArt(img, c, { shinyVariant: c.shinyVariant })).catch(() => {}); }
       catch (e) { /* no art yet */ }
@@ -24879,7 +24898,8 @@
   // shinies again in their own section on top; paging from a pokémon's
   // page still steps through each one once, in the main order.
   function _sessionPokesInto(pokesEl, panel, creatures, top, opts) {
-    const owned = new Map(readCapturedCreatures().filter(Boolean).map((c) => [c.id, c]));
+    // Id lookups go straight to the store's index (no 66k-entry Map per render).
+    const owned = { has: (id) => !!_capStore.byId(id), get: (id) => _capStore.byId(id) };
     const labelled = creatures.some((c) => typeof c.fresh === 'string');
     const groups = labelled
       ? [['New', creatures.filter((c) => c.fresh === 'New')],
