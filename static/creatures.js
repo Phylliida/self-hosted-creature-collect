@@ -4805,6 +4805,7 @@
     try { localStorage.setItem(ACTIVE_INCENSE_KEY, JSON.stringify(state)); } catch (_) {}
     if (global.Spawns && global.Spawns.setActiveIncense) global.Spawns.setActiveIncense(state);
     if (typeof refreshSpawnOverlay === 'function') refreshSpawnOverlay();
+    if (typeof _updateBoostBubbles === 'function') _updateBoostBubbles();
     return true;
   }
   // Save-import hook (index.html): adopt an active incense from a backup,
@@ -4816,6 +4817,7 @@
     try { localStorage.setItem(ACTIVE_INCENSE_KEY, JSON.stringify({ type: state.type, startMs: state.startMs })); } catch (_) {}
     _pushActiveIncenseToSpawns();
     if (typeof refreshSpawnOverlay === 'function') refreshSpawnOverlay();
+    if (typeof _updateBoostBubbles === 'function') _updateBoostBubbles();
   }
 
   // ── Bonus incense (berries) ──
@@ -4933,7 +4935,7 @@
     const b = BONUS_INCENSE[key];
     ITEMS[key] = {
       name: b.name,
-      desc: 'Bonus incense: for ' + b.minutes + ' min, ' + b.effect + '.',
+      desc: 'For ' + b.minutes + ' min, ' + b.effect + '.',
       icon: 'data:image/svg+xml,' + encodeURIComponent(b.svg),
       bonusIncense: true,   // bag Use button + ordering (_bagEntryRank)
     };
@@ -4965,6 +4967,7 @@
     try { localStorage.setItem(ACTIVE_BONUS_KEY, JSON.stringify({ key, startMs: Date.now() })); } catch (_) {}
     // A sight berry widens the view (or the one it replaced narrows it).
     if (typeof _refreshSpawnsNow === 'function') _refreshSpawnsNow();
+    if (typeof _updateBoostBubbles === 'function') _updateBoostBubbles();
     return true;
   }
   // Save-import hook (index.html), as setActiveIncenseState: adopt a
@@ -4974,6 +4977,7 @@
     if (Date.now() >= state.startMs + BONUS_INCENSE[state.key].minutes * 60000) return;
     try { localStorage.setItem(ACTIVE_BONUS_KEY, JSON.stringify({ key: state.key, startMs: state.startMs })); } catch (_) {}
     if (typeof _refreshSpawnsNow === 'function') _refreshSpawnsNow();
+    if (typeof _updateBoostBubbles === 'function') _updateBoostBubbles();
   }
   // Candy multiplier for a catch with `ballKey` (null for a hatch or a
   // focus grant): the Candy Ball doubles, the Candy Berry doubles, so
@@ -9525,6 +9529,7 @@
         background: var(--ui-input-bg, #f2f2f2); color: var(--ui-text, #111);
       }
       #creatureInventory .craft-confirm-actions .craft-do,
+      #creatureInventory .craft-confirm-actions .craft-use,
       #creatureInventory .craft-confirm-actions .craft-more {
         background: linear-gradient(135deg, #7a5cff, #b06cff); color: #fff; border: none;
       }
@@ -16733,8 +16738,9 @@
           <div class="craft-done-text">Crafted <b>${escapeHtml(yieldLabel)}</b>!
             It's in your bag.</div>
           <div class="craft-confirm-actions">
-            <button class="craft-more" type="button">Craft another</button>
-            <button class="craft-tobag" type="button">Back to bag</button>
+            <button class="craft-tobag" type="button">Bag</button>
+            <button class="craft-use" type="button">Use Now</button>
+            <button class="craft-more" type="button">More</button>
           </div>
         </div>
       `;
@@ -16743,6 +16749,17 @@
         renderCraft();
       });
       body.querySelector('.craft-tobag').addEventListener('click', popView);
+      // Burn one straight away and land on the bag, whose banner shows it
+      // lit. Only asks when it would replace an incense already burning.
+      body.querySelector('.craft-use').addEventListener('click', () => {
+        const active = readActiveIncense();
+        if (active) {
+          const mins = Math.ceil(incenseRemainingMs() / 60000);
+          if (!confirm(`Use ${global.Types.displayName(st.type)} Incense now?\n\nThis replaces your active ${global.Types.displayName(active.type)} Incense (~${mins} min left).`)) return;
+        }
+        if (activateIncense(st.type)) popView();
+        else alert(`You have no ${global.Types.displayName(st.type)} Incense.`);
+      });
     });
   }
   // Small inline incense chip (orb + label) for the chosen incense.
@@ -23196,6 +23213,100 @@
     try { showDetail(entry.id); } catch (e) { /* ignore */ }
   }
 
+  // Active-boost bubbles — the burning incense and the burning bonus
+  // incense (berry) each get a bubble near the top of the bottom-right
+  // cluster (where the daycare route's calendar shows up) drawn with
+  // that item's own icon. HIDDEN while nothing burns and with creature
+  // mode off; each hides itself when its window ends. Tapping one opens
+  // the bag, whose banners carry the time left (the focus view during a
+  // focus session, like the creature ball).
+  const _boostBubbles = { incense: null, bonus: null };
+  let _boostBubbleTimer = null;
+  let _boostBubbleWired = false;
+  class _BoostBubbleControl {
+    onAdd(map) {
+      this._map = map;
+      const container = document.createElement('div');
+      container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+      container.style.display = 'none';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cc-boost-bubble-btn';
+      btn.style.cssText = 'display:flex;align-items:center;justify-content:center;'
+        + 'background:transparent;border:none;cursor:pointer;width:29px;height:29px;padding:0;';
+      const img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      img.style.cssText = 'display:block;width:24px;height:24px;pointer-events:none;';
+      btn.appendChild(img);
+      btn.addEventListener('click', _openBagFromMap);
+      container.appendChild(btn);
+      this._container = container;
+      this._btn = btn;
+      this._img = img;
+      return container;
+    }
+    onRemove() {
+      if (this._container && this._container.parentNode) this._container.parentNode.removeChild(this._container);
+      this._map = null;
+    }
+  }
+  // Made the first time its slot burns, so it lands above the radar (made
+  // when the spawn overlay attaches), at the top of the cluster. The
+  // berry goes just under the incense when that's already there, so the
+  // incense is always the upper one.
+  function _ensureBoostBubble(slot) {
+    if (_boostBubbles[slot]) return _boostBubbles[slot];
+    if (!_installedMap) return null;
+    const ctrl = new _BoostBubbleControl();
+    _installedMap.addControl(ctrl, 'bottom-right');
+    try {
+      const cluster = _installedMap.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
+      const above = slot === 'bonus' && _boostBubbles.incense && _boostBubbles.incense._container;
+      if (cluster && ctrl._container) {
+        if (above && above.parentNode === cluster) cluster.insertBefore(ctrl._container, above.nextSibling);
+        else if (cluster.firstChild) cluster.insertBefore(ctrl._container, cluster.firstChild);
+      }
+    } catch (e) { /* best-effort */ }
+    _boostBubbles[slot] = ctrl;
+    return ctrl;
+  }
+  function _setBoostBubble(slot, icon, label) {
+    if (!icon) {
+      const c = _boostBubbles[slot];
+      if (c && c._container) c._container.style.display = 'none';
+      return;
+    }
+    const ctrl = _ensureBoostBubble(slot);
+    if (!ctrl || !ctrl._container) return;
+    if (ctrl._img.getAttribute('src') !== icon) ctrl._img.setAttribute('src', icon);
+    ctrl._btn.title = label;
+    ctrl._btn.setAttribute('aria-label', label);
+    ctrl._container.style.display = '';
+  }
+  // Re-read both slots and show/hide the bubbles. Cheap + safe to call
+  // from any path that starts or adopts a boost (no-op before install).
+  function _updateBoostBubbles() {
+    if (!_installedMap) return;
+    if (_boostBubbleTimer) { clearTimeout(_boostBubbleTimer); _boostBubbleTimer = null; }
+    const on = readEnabled();
+    const inc = on ? readActiveIncense() : null;
+    const bonus = on ? readActiveBonusIncense() : null;
+    _setBoostBubble('incense', inc ? _incenseIcon(inc.type) : null,
+      inc ? global.Types.displayName(inc.type) + ' Incense active' : '');
+    _setBoostBubble('bonus', bonus ? ITEMS[bonus.key].icon : null,
+      bonus ? BONUS_INCENSE[bonus.key].name + ' active' : '');
+    // Wake when the sooner one runs out. Timers stall while the app is in
+    // the background, so returning to it re-checks too (wired in install).
+    const left = [inc ? incenseRemainingMs() : 0, bonus ? bonusIncenseRemainingMs() : 0].filter((ms) => ms > 0);
+    if (left.length) _boostBubbleTimer = setTimeout(_updateBoostBubbles, Math.min(...left) + 250);
+  }
+  function _openBagFromMap() {
+    if (_focusIsActive()) { showFocus(); return; }
+    show();
+    showBag();
+  }
+
   function _radarMakeMarkerEl(sp) {
     // Always a black silhouette on the map (a "radar blip"); the real sprite
     // only appears once you're in range and the normal marker takes over.
@@ -25401,12 +25512,23 @@
       _focusSettle(Date.now()).catch(() => {});
     }
     if (readEnabled()) attachSpawnOverlay(map);
+    // Incense / berry bubbles: after the radar so they sit above it, at the
+    // top of the cluster. Re-check on returning to the app (timers stall
+    // in the background, so one may have run out unseen).
+    _updateBoostBubbles();
+    if (typeof document !== 'undefined' && !_boostBubbleWired) {
+      _boostBubbleWired = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') _updateBoostBubbles();
+      });
+    }
     return {
       setEnabled(on) {
         writeEnabled(on);
         ctrl.setVisible(on);
         if (on) attachSpawnOverlay(map);
         else detachSpawnOverlay();
+        _updateBoostBubbles();
       },
       isEnabled: readEnabled,
       show,

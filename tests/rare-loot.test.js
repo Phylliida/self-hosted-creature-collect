@@ -224,7 +224,7 @@ function makeWorld(opts = {}) {
       ok(open === close, `C: ${k} SVG tags balance (${open} / ${close})`);
     }
     for (const k of ['candy_berry', 'calm_berry', 'hawkeye_berry', 'owleye_berry', 'care_berry', 'warm_berry']) {
-      ok(items[k].bonusIncense === true && /^Bonus incense: for \d+ min, /.test(items[k].desc), `C: ${k} is a bonus incense`);
+      ok(items[k].bonusIncense === true && /^For \d+ min, /.test(items[k].desc), `C: ${k} is a bonus incense`);
     }
     const B = w.run('BONUS_INCENSE');
     ok(B.candy_berry.minutes === 15 && B.calm_berry.minutes === 15 && B.hawkeye_berry.minutes === 1
