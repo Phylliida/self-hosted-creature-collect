@@ -1748,7 +1748,10 @@
   // near, but when one is closer than the Nth evolved it takes a slot. Returned
   // spawn objects keep their own `evolved:true` / `legendary:true` flags so the
   // UI can style them differently (e.g. a gold outline for legendaries).
-  function nearestRadar(lat, lng, n, maxRadiusM) {
+  // Optional `keep(spawn)` skips targets it returns false for, so the search
+  // keeps widening until it has N it keeps (Art-only spawns, creatures.js);
+  // without it every candidate counts, as always.
+  function nearestRadar(lat, lng, n, maxRadiusM, keep) {
     if (lat == null || lng == null || !isFinite(lat) || !isFinite(lng)) return [];
     const want = n || 5;
     const maxR = maxRadiusM || 5000;
@@ -1769,19 +1772,20 @@
         for (let cy = minLngCell; cy <= maxLngCell; cy++) {
           for (let et = firstET; et <= curET; et++) {
             const p = generateEvolvedAtTick(cx, cy, et, now);
-            if (p && now >= p.startMs && now < p.expireMs && !found.has(p.id)) found.set(p.id, p);
+            if (p && now >= p.startMs && now < p.expireMs && !found.has(p.id)
+                && (!keep || keep(p))) found.set(p.id, p);
           }
           for (let lt = firstLT; lt <= curLT; lt++) {
             const p = generateLegendaryAtTick(cx, cy, lt);
             if (!p || now < p.startMs || now >= p.expireMs || found.has(p.id)) continue;
             const sp = _applyLegendarySnap(p);
-            if (sp) found.set(sp.id, sp);
+            if (sp && (!keep || keep(sp))) found.set(sp.id, sp);
           }
         }
       }
       // Spawn-bubble centres are radar spawns too.
       for (const c of bubbleCentersInBbox([lng - lngPad, lat - latPad, lng + lngPad, lat + latPad], now)) {
-        if (!found.has(c.id)) found.set(c.id, c);
+        if (!found.has(c.id) && (!keep || keep(c))) found.set(c.id, c);
       }
       if (found.size >= want || radiusM >= maxR) break;
       radiusM *= 2;

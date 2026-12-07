@@ -12,6 +12,7 @@
 //   Sprites.getSpriteUrl(a, b, variant) -> Promise<objectURL string>
 //     variant: integer (custom index), or null/'auto' (autogen).
 //   Sprites.getCellVariantCount(a, b)   -> Promise<integer>
+//   Sprites.hasVariantData()            -> bool (are those counts real?)
 //
 // Caller is responsible for URL.revokeObjectURL once the image has loaded.
 
@@ -520,6 +521,7 @@
   const CELLS_KEY = '__cells__' + _PACK_NS;
   const SPECIES_MAX_DIM = 150;
   let _variantSummaryLoaded = false;
+  let _variantSummaryHadBlob = false;   // see hasVariantData
   let _creditsBundleCache = null;
   let _creditsBundlePromise = null;
   let _splitNamesCache = null;
@@ -584,6 +586,7 @@
           return null;
         });
         if (blob && blob.byteLength === SPECIES_MAX_DIM * SPECIES_MAX_DIM) {
+          _variantSummaryHadBlob = true;
           const arr = new Uint8Array(blob);
           for (let a = 1; a <= SPECIES_MAX_DIM; a++) {
             for (let b = 1; b <= SPECIES_MAX_DIM; b++) {
@@ -663,6 +666,16 @@
       } catch (e) { _logSpriteError('writeVariantSummary/putSetup', e); resolve(); }
     });
     _variantSummaryLoaded = true;  // we just wrote it; cache is authoritative
+    _variantSummaryHadBlob = true;
+  }
+
+  // Whether variant counts are really known: the compact cells table
+  // (native, or once built on web) or the summary blob bulkDownload writes
+  // (web). Without either, getCellVariantCount answers 0 for every cell,
+  // which reads as "autogen" — so Art-only spawns (creatures.js) hides
+  // nothing until this is true.
+  function hasVariantData() {
+    return !!_cellsCompact || _variantSummaryHadBlob;
   }
 
   // Load the sprite-credits bundle into memory from IDB. Single
@@ -2409,7 +2422,7 @@
     getSpriteUrl, getSpriteBlob, getSpriteBlobAttempt, getSpriteBlobsBatch,
     getSpriteBlobsEach,
     getDefaultSpriteUrl, getDefaultSpriteBlob,
-    getCellVariantCount, getCellVariantCountsBatch, getArtCanon,
+    getCellVariantCount, getCellVariantCountsBatch, hasVariantData, getArtCanon,
     bulkDownload, getDownloadedSheets, getDownloadStatus, deleteAllSprites,
     getCustomManifest,
     getInflightCount,

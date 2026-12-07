@@ -4284,6 +4284,10 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
       <label for="radarAutogenToggle">Show autogen labels on radar</label>
       <input type="checkbox" id="radarAutogenToggle">
     </div>
+    <div class="row" title="Hide every pokémon whose fusion has no hand-drawn art (only the auto-generated sprite): wild spawns, incense, Community Day, evolved and legendary spawns, and radar blips (the radar looks farther out for its five). The spawns themselves don't change, so you just see fewer. Needs the sprite data; without it nothing is hidden.">
+      <label for="artOnlyToggle">Art only (hide autogen spawns)</label>
+      <input type="checkbox" id="artOnlyToggle">
+    </div>
     <div class="row" title="Legendaries appear at the nearest point on a road or path, or at a POI if one is closer, within 2 km of their rolled spot, and not at all where there's none (or no downloaded map data) — so they never send you into backyards, water, or private property. Turn this off to get raw spawns anywhere, e.g. if you're riding a boat.">
       <label for="legendarySnapToggle">Snap legendaries to roads/POIs</label>
       <input type="checkbox" id="legendarySnapToggle">
@@ -9821,6 +9825,8 @@ function fmtDate(ts) {
     { key: 'cc.silhouetteOutline',    values: _ONOFF },
     // Default-OFF: only '1' shows level and height (creatures.js).
     { key: 'cc.showLevelSize',        values: _ONOFF },
+    // Default-OFF: only '1' hides autogen spawns (creatures.js).
+    { key: 'cc.artOnlySpawns',        values: _ONOFF },
     { key: 'cc.buildingPois',         values: _ONOFF },
     { key: 'cc.renderBuildings',      values: _ONOFF },
     { key: 'cc.renderTransitLines',   values: _ONOFF },
@@ -21457,6 +21463,20 @@ function fmtDate(ts) {
     });
   }
 
+  // "Art only" — creatures.js reads cc.artOnlySpawns on every spawn refresh;
+  // applyArtOnly() applies a flip at once (drops the now-hidden markers, or
+  // brings them back).
+  const artOnlyToggle = document.getElementById('artOnlyToggle');
+  if (artOnlyToggle) {
+    artOnlyToggle.checked = localStorage.getItem('cc.artOnlySpawns') === '1';
+    artOnlyToggle.addEventListener('change', () => {
+      localStorage.setItem('cc.artOnlySpawns', artOnlyToggle.checked ? '1' : '0');
+      if (window.Creatures && typeof window.Creatures.applyArtOnly === 'function') {
+        window.Creatures.applyArtOnly();
+      }
+    });
+  }
+
   // "Snap legendaries to roads/POIs" — default ON (unset key means on).
   // The provider swap clears the engine's snap cache, so legendaries
   // re-resolve to raw/snapped positions on the next overlay refresh.
@@ -21867,6 +21887,18 @@ function fmtDate(ts) {
         window._applySilhouetteOutline(on('cc.silhouetteOutline'));
       }
     } catch (e) { console.error(e); }
+
+    // Art only: re-apply only when the save actually flipped it.
+    const artOnlyEl = document.getElementById('artOnlyToggle');
+    const artOnlyWas = !!(artOnlyEl && artOnlyEl.checked);
+    setChecked('artOnlyToggle', on('cc.artOnlySpawns'));
+    if (artOnlyEl && artOnlyWas !== on('cc.artOnlySpawns')) {
+      try {
+        if (window.Creatures && typeof window.Creatures.applyArtOnly === 'function') {
+          window.Creatures.applyArtOnly();
+        }
+      } catch (e) { console.error(e); }
+    }
 
     setChecked('levelSizeToggle', on('cc.showLevelSize'));
     if (typeof window._applyLevelSize === 'function') window._applyLevelSize();

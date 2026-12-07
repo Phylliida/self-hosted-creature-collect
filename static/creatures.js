@@ -22765,9 +22765,99 @@
     for (const id of Array.from(_markers.keys())) removeMarker(id);
   }
 
+  // ── Art-only spawns ──
+  // Settings → "Art only" (cc.artOnlySpawns, carried in the save file):
+  // hide every spawn whose fusion has no custom art (autogen): wild,
+  // incense, community day, evolved and legendary markers, and radar blips
+  // (the radar looks farther out for its 5). The spawns themselves don't
+  // change, so the map is just thinner. Off, _artOnlyKeep() is null:
+  // _spawnsAround keeps everything and the radar search is called exactly
+  // as before.
+  const ART_ONLY_KEY = 'cc.artOnlySpawns';
+  // Custom-art counts for the filter ('a-b' → count). A spawn whose count
+  // isn't known yet is held back while one batched lookup runs (in memory
+  // once Sprites has loaded its table), then the overlay refreshes. With
+  // no art data at all (web without the sprite download, a native table
+  // that didn't load) every count reads 0, so then nothing is hidden;
+  // that's re-checked on every pass, so data that loads later switches
+  // the filter on.
+  const _artOnlyCounts = new Map();
+  const _artOnlyQueue = new Set();
+  let _artOnlyLookup = null;
+  let _artOnlyNoData = false;
+  let _artOnlyRetryAt = 0;
+  function _artOnlyOn() {
+    try { return localStorage.getItem(ART_ONLY_KEY) === '1'; } catch { return false; }
+  }
+  // keep(spawn) while the setting is on (and there's art data), else null.
+  function _artOnlyKeep() {
+    if (!_artOnlyOn()) return null;
+    const S = global.Sprites;
+    if (!S || !S.getCellVariantCountsBatch || !S.hasVariantData) return null;
+    if (_artOnlyNoData && !S.hasVariantData()) return null;
+    return _artOnlyKeepSpawn;
+  }
+  function _artOnlyKeepSpawn(s) {
+    if (typeof s.solo === 'string' && s.solo) return true;   // its own fixed art
+    const key = s.speciesA + '-' + s.speciesB;
+    const n = _artOnlyCounts.get(key);
+    if (n !== undefined) return n > 0;
+    _artOnlyQueue.add(key);
+    _artOnlyScheduleLookup();
+    return false;
+  }
+  function _artOnlyScheduleLookup() {
+    if (_artOnlyLookup || Date.now() < _artOnlyRetryAt) return;
+    _artOnlyLookup = (async () => {
+      await null;   // let the current pass queue everything it needs first
+      const keys = Array.from(_artOnlyQueue);
+      _artOnlyQueue.clear();
+      let counts = null;
+      try {
+        counts = await global.Sprites.getCellVariantCountsBatch(keys.map((k) => k.split('-').map(Number)));
+      } catch (e) {
+        _logCreatureError('artOnlyLookup', e);
+      }
+      _artOnlyNoData = !global.Sprites.hasVariantData();
+      if (!counts) _artOnlyRetryAt = Date.now() + 5000;
+      else if (!_artOnlyNoData) for (const k of keys) _artOnlyCounts.set(k, counts.get(k) || 0);
+    })().catch((e) => _logCreatureError('artOnlyLookup', e));
+    _artOnlyLookup.finally(() => {
+      _artOnlyLookup = null;
+      // Show what it settled (or, with no data, everything).
+      _refreshSpawnsNow();
+      refreshRadarMarkers(true);
+    });
+  }
+  // The Settings toggle flipped (index.html; also after loading a save
+  // that changes it). On: drop the markers it now hides at once, since
+  // the reconcile would keep each for MIN_DISPLAY_MS. If their counts
+  // still need looking up, wait for that (its refresh runs then), so the
+  // markers that stay aren't pulled and re-added meanwhile. Off: the
+  // refresh brings the hidden ones back.
+  function applyArtOnly() {
+    if (_artOnlyKeep()) {
+      for (const rec of _markers.values()) if (rec.spawn) _artOnlyKeepSpawn(rec.spawn);   // queue unknown counts
+      if (_artOnlyLookup) {
+        _artOnlyLookup.then(_artOnlyDropHidden);
+        return;
+      }
+      _artOnlyDropHidden();
+    }
+    _refreshSpawnsNow();
+    refreshRadarMarkers(true);
+  }
+  function _artOnlyDropHidden() {
+    const keep = _artOnlyKeep();
+    if (!keep) return;
+    for (const [id, rec] of Array.from(_markers)) {
+      if (rec.spawn && !keep(rec.spawn)) removeMarker(id);
+    }
+  }
+
   // Uncaught spawns within radiusM (default VISIBILITY_RADIUS_M) of
   // (lat, lng); in focus mode only the legendary/radar ones that stay
-  // catchable there.
+  // catchable there. Art-only (above) drops the autogen ones.
   function _spawnsAround(lat, lng, focusOn, radiusM) {
     const r = radiusM || VISIBILITY_RADIUS_M;
     const padM = r + 15;
@@ -22775,10 +22865,12 @@
     const lngPad = padM / (111000 * Math.cos(lat * Math.PI / 180));
     const bbox = [lng - lngPad, lat - latPad, lng + lngPad, lat + latPad];
     const caught = readCaughtSpawnIds();
+    const keep = _artOnlyKeep();
     return global.Spawns.spawnsInBbox(bbox).filter((s) =>
       !caught.has(s.id)
       && (!focusOn || s.legendary || s.evolved)
       && metersBetween(lat, lng, s.lat, s.lng) <= r
+      && (!keep || keep(s))
     );
   }
 
@@ -23420,7 +23512,12 @@
     const caught = (typeof readCaughtSpawnIds === 'function') ? readCaughtSpawnIds() : new Set();
     if (force || now - _radarLastScanAt > RADAR_RESCAN_MS) {
       _radarLastScanAt = now;
-      const near = global.Spawns.nearestRadar(center.lat, center.lng, RADAR_COUNT);
+      // Art-only (Settings) hands the search its filter; off, it's the
+      // same call as always.
+      const keep = _artOnlyKeep();
+      const near = keep
+        ? global.Spawns.nearestRadar(center.lat, center.lng, RADAR_COUNT, undefined, keep)
+        : global.Spawns.nearestRadar(center.lat, center.lng, RADAR_COUNT);
       const desired = new Set();
       for (const sp of near) {
         if (caught.has(sp.id) || sp.expireMs <= now) continue;
@@ -25636,6 +25733,7 @@
     // Settings → "Show autogen labels on radar": rebuild live blips so the
     // toggle takes effect immediately (see rerenderRadarMarkers).
     rerenderRadar: rerenderRadarMarkers,
+    applyArtOnly,
     // Collection persistence now lives in IndexedDB (creature-collection-v1).
     // ready() resolves when the in-memory caches have hydrated + the
     // one-time localStorage→IDB migration has run. Export/import in
