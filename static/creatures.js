@@ -10886,6 +10886,9 @@
         --au-sheet-bg:
           linear-gradient(180deg, rgba(232, 53, 138, 0.22) 0px, rgba(232, 53, 138, 0) 230px),
           #f6f3ff;
+        /* The flat colour --au-sheet-bg ends on. The glow scrolls away with
+           the content (.sheet::before) and leaves this behind it. */
+        --au-sheet-base: #f6f3ff;
         --au-sheet-shadow:
           0 40px 80px -20px rgba(28, 12, 90, 0.65),
           0 0 0 1px rgba(var(--au-accent-rgb), 0.10),
@@ -10949,6 +10952,7 @@
           radial-gradient(1px 1px at 45% 110px, rgba(255,255,255,0.5), transparent),
           linear-gradient(180deg, rgba(255, 122, 184, 0.22) 0px, rgba(255, 122, 184, 0) 230px),
           linear-gradient(180deg, #1e1849 0px, #16123c 260px, #130f33 100%);
+        --au-sheet-base: #130f33;
         --au-sheet-shadow:
           0 40px 80px -20px rgba(0, 0, 0, 0.85),
           0 0 0 1px rgba(166, 142, 255, 0.14),
@@ -10994,6 +10998,7 @@
         --au-disabled-lip: #0a0912;
         --au-sheet-edge: rgba(166, 142, 255, 0.18);
         --au-sheet-bg: #000000;
+        --au-sheet-base: #000000;
         --au-sheet-shadow: 0 0 0 1px rgba(166, 142, 255, 0.14);
         --au-backdrop: rgba(0, 0, 0, 0.82);
       }
@@ -11046,6 +11051,7 @@
           radial-gradient(1px 1px at 45% 110px, rgba(255,255,255,0.5), transparent),
           linear-gradient(180deg, rgba(45, 212, 191, 0.22) 0px, rgba(45, 212, 191, 0) 230px),
           linear-gradient(180deg, #0f2147 0px, #0b1a3a 260px, #091631 100%);
+        --au-sheet-base: #091631;
         --au-sheet-shadow:
           0 40px 80px -20px rgba(0, 0, 0, 0.85),
           0 0 0 1px rgba(90, 174, 255, 0.14),
@@ -11099,10 +11105,28 @@
         border-radius: 30px;
         border: 1px solid var(--au-sheet-edge);
         padding: 18px 18px 14px;
-        background: var(--au-sheet-bg);
+        background: var(--au-sheet-base);
         box-shadow: var(--au-sheet-shadow);
         color: var(--au-ink);
         -webkit-font-smoothing: antialiased;
+        isolation: isolate;
+      }
+      /* The glow (and Night / Blue's stars) belongs to the top of the
+         content, so it scrolls up and away with it instead of staying
+         pinned to the sheet. An absolute child of the scrolling sheet moves
+         with the content in every browser (background-attachment: local
+         is unreliable in iOS WebKit). One sheet tall, so its bottom edge
+         meets --au-sheet-base; z-index -1 inside the isolated sheet keeps
+         it under the content. overflow-anchor: none so the browser never
+         picks it as the scroll anchor (it doesn't move when content above
+         the fold changes, so the content would jump instead). */
+      @A .sheet::before {
+        content: '';
+        position: absolute; top: 0; left: 0; right: 0; height: 100%;
+        z-index: -1;
+        background: var(--au-sheet-bg);
+        pointer-events: none;
+        overflow-anchor: none;
       }
       /* Floating round "glass" buttons: close X, scroll-to-top, every ←. */
       @H button.close.cc-x-btn,
