@@ -56,7 +56,8 @@ function makeEnv() {
   ['wifiOnlyToggle', 'steadyCatchToggle', 'actionIconsToggle', 'lockZoomToggle',
    'lockRotateToggle', 'memBadgeToggle', 'debugConsoleToggle', 'buildingPoisToggle',
    'renderBuildingsToggle', 'renderTransitLinesToggle', 'renderHousenumbersToggle',
-   'showPanelToggle', 'legendarySnapToggle', 'bubbleSnapToggle', 'levelSizeToggle'].forEach((id) => el(id, 'checkbox'));
+   'showPanelToggle', 'legendarySnapToggle', 'bubbleSnapToggle', 'levelSizeToggle',
+   'showRouteBtnToggle', 'showTransitBtnToggle', 'showPinBtnToggle', 'showZoomBtnsToggle'].forEach((id) => el(id, 'checkbox'));
   ['clockFormatSelect', 'timezoneSelect', 'routingWalkWeight', 'routingTransferMin',
    'unitsSelect', 'backupName'].forEach((id) => el(id, 'select'));
   // The timezone <select> is populated from this device's Intl data; the
@@ -67,7 +68,11 @@ function makeEnv() {
 
   const sandbox = {
     console,
-    document: { getElementById: (id) => els.get(id) || null },
+    document: {
+      getElementById: (id) => els.get(id) || null,
+      // <html> classes the map-button toggles flip.
+      documentElement: { classList: { set: new Set(), toggle(c, on) { if (on) this.set.add(c); else this.set.delete(c); } } },
+    },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
@@ -105,6 +110,8 @@ function makeEnv() {
     matchBlock('const _CREATURE_SORT_KEYS =', '['),
     matchBlock('const _CREATURE_SORT_DIRS =', '['),
     matchBlock('function restoreLegacyTopLevelSettings(data)', '{'),
+    matchBlock('const MAP_BUTTON_TOGGLES = [', '['),
+    matchBlock('window._applyMapButtons = function ()', '{'),
     matchBlock('window._applySettingsFromStorage = function ()', '{'),
     // `const`/`function` at the top level of a vm script don't attach to the
     // sandbox global, so hand them over explicitly.
@@ -415,6 +422,37 @@ function makeEnv() {
     'the old first-write-only units guard is gone');
   ok(!/data\.creatureSortBy\s*&&\s*!localStorage\.getItem/.test(src),
     'the old first-write-only creature-sort guard is gone');
+}
+
+// --- map buttons (directions / transit / pin / zoom) -----------------------
+// Default ON (unset shows, only '0' hides), all four in the save, and a Load
+// re-syncs both the checkboxes and the <html> classes that hide them.
+{
+  const { sandbox, store, els } = makeEnv();
+  const keys = ['cc.showRouteBtn', 'cc.showTransitBtn', 'cc.showPinBtn', 'cc.showZoomBtns'];
+  const tableKeys = new Set(sandbox.SAVED_SETTINGS.map((s) => s.key));
+  keys.forEach((k) => ok(tableKeys.has(k), `${k} is in SAVED_SETTINGS`));
+  const cls = sandbox.document.documentElement.classList.set;
+  sandbox.window._applySettingsFromStorage();
+  ok(['showRouteBtnToggle', 'showTransitBtnToggle', 'showPinBtnToggle', 'showZoomBtnsToggle']
+    .every((id) => els.get(id).checked === true), 'map buttons: all shown when unset');
+  ok(cls.size === 0, 'map buttons: no hide classes when unset');
+  // A save that hides the pin and zoom buttons.
+  const n = sandbox.restoreSavedSettings({ 'cc.showPinBtn': '0', 'cc.showZoomBtns': '0', 'cc.showRouteBtn': '1' });
+  ok(n === 3, `map buttons: restored from the save (${n})`);
+  sandbox.window._applySettingsFromStorage();
+  ok(els.get('showPinBtnToggle').checked === false && els.get('showZoomBtnsToggle').checked === false
+    && els.get('showRouteBtnToggle').checked === true && els.get('showTransitBtnToggle').checked === true,
+    'map buttons: checkboxes re-synced after Load');
+  ok(cls.has('cc-hide-pin-btn') && cls.has('cc-hide-zoom-btns') && !cls.has('cc-hide-route-btn')
+    && !cls.has('cc-hide-transit-btn'), 'map buttons: hide classes re-applied after Load');
+  // Collected for the next save.
+  const out = sandbox.collectSavedSettings();
+  ok(out['cc.showPinBtn'] === '0' && out['cc.showZoomBtns'] === '0', 'map buttons: carried into the next save');
+  // And back on.
+  store.set('cc.showPinBtn', '1');
+  sandbox.window._applySettingsFromStorage();
+  ok(els.get('showPinBtnToggle').checked === true && !cls.has('cc-hide-pin-btn'), 'map buttons: shown again');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

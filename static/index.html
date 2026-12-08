@@ -2226,6 +2226,19 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
     display: none;
   }
   html.cc-zoom-locked .maplibregl-ctrl-compass { border-top: 0; }
+  /* Settings → Map buttons: hide the ones a player doesn't use (classes on
+     <html> from _applyMapButtons; all shown by default). Zoom hides just
+     + / −, like Lock zoom (pinch still zooms); the compass stays unless
+     Lock rotate hides it too, and then the empty group goes. */
+  html.cc-hide-route-btn .cc-route-ctrl,
+  html.cc-hide-transit-btn .cc-transit-ctrl,
+  html.cc-hide-pin-btn .cc-pin-ctrl,
+  html.cc-hide-zoom-btns .maplibregl-ctrl-zoom-in,
+  html.cc-hide-zoom-btns .maplibregl-ctrl-zoom-out,
+  html.cc-hide-zoom-btns.cc-rotate-locked .cc-nav-ctrl {
+    display: none;
+  }
+  html.cc-hide-zoom-btns .maplibregl-ctrl-compass { border-top: 0; }
   /* Geolocate "you are here" dot — MapLibre default is Twitter blue.
      Follow the theme accent so it matches the route line and CTAs. */
   .maplibregl-user-location-dot,
@@ -4334,6 +4347,25 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
       <div class="row">
         <label for="renderHousenumbersToggle">Render house numbers</label>
         <input type="checkbox" id="renderHousenumbersToggle">
+      </div>
+    </div>
+    <div class="settings-subsection">
+      <h4 class="settings-subsection-title">Map buttons</h4>
+      <div class="row" title="The directions button on the map. Directions from a place's card still work with it hidden.">
+        <label for="showRouteBtnToggle">Directions</label>
+        <input type="checkbox" id="showRouteBtnToggle" checked>
+      </div>
+      <div class="row" title="The transit button on the map, which picks the transit lines to draw.">
+        <label for="showTransitBtnToggle">Transit</label>
+        <input type="checkbox" id="showTransitBtnToggle" checked>
+      </div>
+      <div class="row" title="The add-pin button on the map.">
+        <label for="showPinBtnToggle">Add pin</label>
+        <input type="checkbox" id="showPinBtnToggle" checked>
+      </div>
+      <div class="row" title="The + and − zoom buttons. Pinching still zooms with them hidden.">
+        <label for="showZoomBtnsToggle">Zoom + / −</label>
+        <input type="checkbox" id="showZoomBtnsToggle" checked>
       </div>
     </div>
     <div class="row" id="appDataRow">
@@ -7251,7 +7283,7 @@ function fmtDate(ts) {
   class PinControl {
     onAdd() {
       const c = document.createElement('div');
-      c.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+      c.className = 'maplibregl-ctrl maplibregl-ctrl-group cc-pin-ctrl';
       const b = document.createElement('button');
       b.type = 'button';
       b.title = 'add pin';
@@ -7388,7 +7420,7 @@ function fmtDate(ts) {
   class TransitMenuControl {
     onAdd() {
       const c = document.createElement('div');
-      c.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+      c.className = 'maplibregl-ctrl maplibregl-ctrl-group cc-transit-ctrl';
       const b = document.createElement('button');
       b.type = 'button';
       b.title = 'transit layers';
@@ -7679,7 +7711,7 @@ function fmtDate(ts) {
   class RoutingControl {
     onAdd() {
       const c = document.createElement('div');
-      c.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+      c.className = 'maplibregl-ctrl maplibregl-ctrl-group cc-route-ctrl';
       const b = document.createElement('button');
       b.type = 'button';
       b.title = 'route';
@@ -9833,6 +9865,11 @@ function fmtDate(ts) {
     { key: 'cc.artOnlySpawns',        values: _ONOFF },
     // Default-OFF: only '1' makes Dex open Completion (creatures.js).
     { key: 'cc.completionFirst',      values: _ONOFF },
+    // Map buttons, default-ON: unset shows; only '0' hides (_applyMapButtons).
+    { key: 'cc.showRouteBtn',         values: _ONOFF },
+    { key: 'cc.showTransitBtn',       values: _ONOFF },
+    { key: 'cc.showPinBtn',           values: _ONOFF },
+    { key: 'cc.showZoomBtns',         values: _ONOFF },
     { key: 'cc.buildingPois',         values: _ONOFF },
     { key: 'cc.renderBuildings',      values: _ONOFF },
     { key: 'cc.renderTransitLines',   values: _ONOFF },
@@ -21609,6 +21646,35 @@ function fmtDate(ts) {
     }
   }
 
+  // Settings → Map buttons: show / hide the directions, transit, pin and
+  // zoom (+ / −) buttons, to cut clutter for players who don't use them.
+  // All shown by default: only an explicit '0' hides one. Classes on
+  // <html>; the CSS sits with the zoom / rotate lock rules. Exposed on
+  // window so _applySettingsFromStorage can re-apply after a Load.
+  const MAP_BUTTON_TOGGLES = [
+    ['showRouteBtnToggle',   'cc.showRouteBtn',   'cc-hide-route-btn'],
+    ['showTransitBtnToggle', 'cc.showTransitBtn', 'cc-hide-transit-btn'],
+    ['showPinBtnToggle',     'cc.showPinBtn',     'cc-hide-pin-btn'],
+    ['showZoomBtnsToggle',   'cc.showZoomBtns',   'cc-hide-zoom-btns'],
+  ];
+  window._applyMapButtons = function () {
+    for (const [id, key, cls] of MAP_BUTTON_TOGGLES) {
+      const shown = localStorage.getItem(key) !== '0';
+      document.documentElement.classList.toggle(cls, !shown);
+      const el = document.getElementById(id);
+      if (el) el.checked = shown;
+    }
+  };
+  for (const [id, key] of MAP_BUTTON_TOGGLES) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.addEventListener('change', () => {
+      localStorage.setItem(key, el.checked ? '1' : '0');
+      window._applyMapButtons();
+    });
+  }
+  window._applyMapButtons();
+
   // Memory footprint badge toggle. Row is hidden by default in HTML;
   // we only reveal it when the MemoryProbe plugin is present (iOS
   // Capacitor build). _setMemBadge is defined in the Capacitor block
@@ -21918,6 +21984,11 @@ function fmtDate(ts) {
           window.Creatures.applyArtOnly();
         }
       } catch (e) { console.error(e); }
+    }
+
+    // Map buttons: checkboxes + the <html> classes that hide them.
+    if (typeof window._applyMapButtons === 'function') {
+      try { window._applyMapButtons(); } catch (e) { console.error(e); }
     }
 
     setChecked('completionFirstToggle', on('cc.completionFirst'));
