@@ -23318,7 +23318,8 @@
   // that item's own icon. HIDDEN while nothing burns and with creature
   // mode off; each hides itself when its window ends. Tapping one opens
   // the bag, whose banners carry the time left (the focus view during a
-  // focus session, like the creature ball).
+  // focus session, like the creature ball). A thin ring on each bubble's
+  // border shows the time left.
   const _boostBubbles = { incense: null, bonus: null };
   let _boostBubbleTimer = null;
   let _boostBubbleWired = false;
@@ -23328,6 +23329,7 @@
       const container = document.createElement('div');
       container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
       container.style.display = 'none';
+      container.style.position = 'relative';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cc-boost-bubble-btn';
@@ -23340,9 +23342,27 @@
       btn.appendChild(img);
       btn.addEventListener('click', _openBagFromMap);
       container.appendChild(btn);
+      // Time left: an accent band over the bubble's own border (it
+      // inherits the corner radius, so it follows each theme's shape),
+      // emptying clockwise from the top like a clock hand. The spent part
+      // is painted in the bubble's background, so the border visibly goes
+      // there even where a theme's border is its accent colour (Medieval,
+      // Tron). Sized to the border in _setBoostBubble. Only --cc-left
+      // changes, in small steps (_updateBoostBubbles); no animation, so
+      // nothing repaints in between.
+      const ring = document.createElement('div');
+      ring.className = 'cc-boost-ring';
+      ring.style.cssText = 'position:absolute;inset:-1px;border-radius:inherit;padding:2px;pointer-events:none;'
+        + 'background:conic-gradient(var(--ui-bg, #fff) 0 calc(100% - var(--cc-left, 100%)), var(--ui-accent, #b06cff) 0);'
+        + '-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);'
+        + '-webkit-mask-composite:xor;mask-composite:exclude;';
+      container.appendChild(ring);
       this._container = container;
       this._btn = btn;
       this._img = img;
+      this._ring = ring;
+      this._ringLeft = '';
+      this._ringBorder = 1;
       return container;
     }
     onRemove() {
@@ -23350,27 +23370,42 @@
       this._map = null;
     }
   }
-  // Made the first time its slot burns, so it lands above the radar (made
-  // when the spawn overlay attaches), at the top of the cluster. The
-  // berry goes just under the incense when that's already there, so the
-  // incense is always the upper one.
+  // Made the first time its slot burns, at the top of the cluster: the
+  // incense first, the berry under it. MapLibre puts every control added
+  // later on top of the others, and at startup the focus, zoom and locate
+  // buttons are added after install (where a boost that's already burning
+  // makes its bubble), so a watcher on the cluster moves the bubbles back
+  // up whenever controls come or go. It only moves them when they're out
+  // of place, so its own move settles at once.
+  let _boostOrderObs = null;
   function _ensureBoostBubble(slot) {
     if (_boostBubbles[slot]) return _boostBubbles[slot];
     if (!_installedMap) return null;
     const ctrl = new _BoostBubbleControl();
     _installedMap.addControl(ctrl, 'bottom-right');
+    _boostBubbles[slot] = ctrl;
     try {
       const cluster = _installedMap.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
-      const above = slot === 'bonus' && _boostBubbles.incense && _boostBubbles.incense._container;
-      if (cluster && ctrl._container) {
-        if (above && above.parentNode === cluster) cluster.insertBefore(ctrl._container, above.nextSibling);
-        else if (cluster.firstChild) cluster.insertBefore(ctrl._container, cluster.firstChild);
+      if (cluster && !_boostOrderObs && typeof MutationObserver === 'function') {
+        _boostOrderObs = new MutationObserver(_boostBubblesToTop);
+        _boostOrderObs.observe(cluster, { childList: true });
       }
+      _boostBubblesToTop();
     } catch (e) { /* best-effort */ }
-    _boostBubbles[slot] = ctrl;
     return ctrl;
   }
-  function _setBoostBubble(slot, icon, label) {
+  function _boostBubblesToTop() {
+    const cluster = _installedMap && _installedMap.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
+    if (!cluster) return;
+    let at = cluster.firstChild;
+    for (const slot of ['incense', 'bonus']) {
+      const c = _boostBubbles[slot] && _boostBubbles[slot]._container;
+      if (!c || c.parentNode !== cluster) continue;
+      if (c !== at) cluster.insertBefore(c, at);
+      at = c.nextSibling;
+    }
+  }
+  function _setBoostBubble(slot, icon, label, ringLeft) {
     if (!icon) {
       const c = _boostBubbles[slot];
       if (c && c._container) c._container.style.display = 'none';
@@ -23381,7 +23416,31 @@
     if (ctrl._img.getAttribute('src') !== icon) ctrl._img.setAttribute('src', icon);
     ctrl._btn.title = label;
     ctrl._btn.setAttribute('aria-label', label);
+    if (ctrl._ringLeft !== ringLeft) {
+      ctrl._ringLeft = ringLeft;
+      ctrl._ring.style.setProperty('--cc-left', ringLeft);
+    }
     ctrl._container.style.display = '';
+    // Cover the whole border (1 px in most themes, 2 px in some) plus 1 px
+    // inside it; re-checked each step, so a theme change catches up.
+    const bw = parseFloat(getComputedStyle(ctrl._container).borderTopWidth) || 0;
+    if (ctrl._ringBorder !== bw) {
+      ctrl._ringBorder = bw;
+      ctrl._ring.style.inset = -bw + 'px';
+      ctrl._ring.style.padding = (bw + 1) + 'px';
+    }
+  }
+  // The ring's share of the window still left, in half-percent steps
+  // (a step is under 1 px of the ring), as a CSS percentage.
+  function _boostRingLeft(leftMs, totalMs) {
+    const f = totalMs > 0 ? Math.max(0, Math.min(1, leftMs / totalMs)) : 0;
+    return (Math.ceil(f * 200) / 2) + '%';
+  }
+  // When to look again: about when the ring's next step is due (1/200 of
+  // the window, kept to 1–30 s: ~9 s for a 30-min incense, 1 s for the
+  // 1-min Hawkeye Berry), or just after the window ends.
+  function _boostRingWakeMs(leftMs, totalMs) {
+    return Math.min(Math.min(30000, Math.max(1000, totalMs / 200)), leftMs + 250);
   }
   // Re-read both slots and show/hide the bubbles. Cheap + safe to call
   // from any path that starts or adopts a boost (no-op before install).
@@ -23391,14 +23450,23 @@
     const on = readEnabled();
     const inc = on ? readActiveIncense() : null;
     const bonus = on ? readActiveBonusIncense() : null;
+    const incTotal = _incenseDurationMs();
+    const bonusTotal = bonus ? BONUS_INCENSE[bonus.key].minutes * 60000 : 0;
+    const incLeft = inc ? incenseRemainingMs() : 0;
+    const bonusLeft = bonus ? bonusIncenseRemainingMs() : 0;
     _setBoostBubble('incense', inc ? _incenseIcon(inc.type) : null,
-      inc ? global.Types.displayName(inc.type) + ' Incense active' : '');
+      inc ? global.Types.displayName(inc.type) + ' Incense active' : '',
+      _boostRingLeft(incLeft, incTotal));
     _setBoostBubble('bonus', bonus ? ITEMS[bonus.key].icon : null,
-      bonus ? BONUS_INCENSE[bonus.key].name + ' active' : '');
-    // Wake when the sooner one runs out. Timers stall while the app is in
-    // the background, so returning to it re-checks too (wired in install).
-    const left = [inc ? incenseRemainingMs() : 0, bonus ? bonusIncenseRemainingMs() : 0].filter((ms) => ms > 0);
-    if (left.length) _boostBubbleTimer = setTimeout(_updateBoostBubbles, Math.min(...left) + 250);
+      bonus ? BONUS_INCENSE[bonus.key].name + ' active' : '',
+      _boostRingLeft(bonusLeft, bonusTotal));
+    // Wake for the next ring step, or when the sooner one runs out.
+    // Timers stall while the app is in the background, so returning to it
+    // re-checks too (wired in install).
+    const wakes = [];
+    if (incLeft > 0) wakes.push(_boostRingWakeMs(incLeft, incTotal));
+    if (bonusLeft > 0) wakes.push(_boostRingWakeMs(bonusLeft, bonusTotal));
+    if (wakes.length) _boostBubbleTimer = setTimeout(_updateBoostBubbles, Math.min(...wakes));
   }
   function _openBagFromMap() {
     if (_focusIsActive()) { showFocus(); return; }
