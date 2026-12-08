@@ -17465,8 +17465,8 @@
   }
   // "Daily forecast" sub-view: the chance each type becomes tomorrow's daily
   // type, straight from Spawns.dailyForecast() (its share of what's left in
-  // the urn). Bars scale to the likeliest type; types the urn has run out of
-  // are listed under it.
+  // the urn, mixed with the lucky-pick chance from 2026-12-10). Bars scale
+  // to the likeliest type; types the urn has run out of are listed under it.
   function _dailyForecastHtml(nowMs) {
     const now = nowMs == null ? Date.now() : nowMs;
     const fc = (global.Spawns && global.Spawns.dailyForecast)
@@ -17493,7 +17493,23 @@
     }
     h += '</div></div>';
     const urn = fc.urn;
-    if (urn) {
+    if (urn && urn.lucky) {
+      // Mixed era: a coin each day between a lucky pick and the urn.
+      const floor = fmt(urn.lucky / fc.odds.length);
+      h += '<p class="cc-info-note">Each day flips a coin. '
+        + (urn.lucky === 0.5 ? 'Half the days are' : Math.round(urn.lucky * 100) + '% of days are')
+        + ' a lucky pick, where every type is equally likely. The rest draw from an urn that holds '
+        + urn.copies + ' of every type, one per urn day until it\'s empty, and then it refills. '
+        + 'So no type is ever ruled out: each has at least <b>' + floor + '</b> every day.</p>';
+      h += urn.fresh
+        ? '<p class="cc-info-p" style="margin:8px 0 0">If tomorrow draws from the urn, it\'s a fresh one.</p>'
+        : '<p class="cc-info-p" style="margin:8px 0 0"><b>' + urn.left + '</b> left in the urn.</p>';
+      if (urn.gone && urn.gone.length) {
+        h += '<div class="cc-info-section" style="margin-top:8px"><div class="cc-info-section-title">Out of the urn until it refills</div>'
+          + _ccTypeChips(urn.gone)
+          + '<p class="cc-info-p" style="margin:6px 0 0">Still ' + floor + ' each from a lucky pick.</p></div>';
+      }
+    } else if (urn) {
       const per = urn.copies;
       h += '<p class="cc-info-note">Daily types are drawn from an urn that holds ' + per
         + ' of every type, one a day until it\'s empty, and then it refills. Every type comes up '

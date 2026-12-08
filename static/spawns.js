@@ -352,21 +352,102 @@
     return _dailyUrn(urn)[pos];
   }
 
+  // From DAILY_MIX_FROM_DAY (a later UTC day boundary again, so no day
+  // already shown changed): each day flips a seeded coin. Heads
+  // (DAILY_MIX_LUCKY of days) is a lucky pick, any type, all equally
+  // likely; tails draws the next ball from an urn of DAILY_MIX_COPIES of
+  // every type (a fresh chain of urns from the cut-over), which only gives
+  // up a ball on its own days. So no type is ever down to 0%: every type
+  // has at least DAILY_MIX_LUCKY / n every day (the user's ask: never feel
+  // your type won't come for ages), while the urn still evens things out.
+  // A day's coin and lucky pick come from its own seed; which ball an urn
+  // day draws is the number of urn days before it, counted once from the
+  // cut-over and memoized.
+  const DAILY_MIX_FROM_DAY = Math.floor(Date.UTC(2026, 11, 10) / DAY_MS);
+  const DAILY_MIX_COPIES = 2;
+  const DAILY_MIX_LUCKY = 0.5;
+  const DAILY_MIX_SALT = 0x5EED;       // each day's coin + lucky pick
+  const DAILY_MIX_URN_SALT = 0x2B0B;   // this era's urn orders
+  function _mixDay(dayIdx) {
+    const rng = getxor4069((dayIdx ^ DAILY_MIX_SALT) | 0);
+    const lucky = rng() < DAILY_MIX_LUCKY;
+    return { lucky, r: rng() };
+  }
+  const _mixUrnDays = [0];   // [i] = urn (non-lucky) days in [cut-over, cut-over + i)
+  function _mixUrnDraws(dayIdx) {
+    const i = dayIdx - DAILY_MIX_FROM_DAY;
+    while (_mixUrnDays.length <= i) {
+      const j = _mixUrnDays.length - 1;
+      _mixUrnDays.push(_mixUrnDays[j] + (_mixDay(DAILY_MIX_FROM_DAY + j).lucky ? 0 : 1));
+    }
+    return _mixUrnDays[i];
+  }
+  const _mixUrnCache = new WeakMap();   // type list -> Map(urn index -> draw order)
+  function _mixUrn(urnIdx) {
+    const types = _weatherTypes();
+    let byUrn = _mixUrnCache.get(types);
+    if (!byUrn) { byUrn = new Map(); _mixUrnCache.set(types, byUrn); }
+    let order = byUrn.get(urnIdx);
+    if (!order) {
+      order = [];
+      for (let c = 0; c < DAILY_MIX_COPIES; c++) order.push(...types);
+      const rng = getxor4069((urnIdx ^ DAILY_MIX_URN_SALT) | 0);
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+      }
+      if (byUrn.size > 8) byUrn.clear();
+      byUrn.set(urnIdx, order);
+    }
+    return order;
+  }
+  // Which urn and position the urn would draw from on dayIdx (whether or
+  // not that day turns out lucky).
+  function _mixUrnSlot(dayIdx) {
+    const size = DAILY_MIX_COPIES * _weatherTypes().length;
+    const k = _mixUrnDraws(dayIdx);
+    return { urn: Math.floor(k / size), pos: k % size, size };
+  }
+  // Spawn generation asks for the day's type on every tick: keep the answer.
+  const _mixTypeCache = new WeakMap();  // type list -> Map(day -> type)
+  function _mixDailyType(dayIdx) {
+    const types = _weatherTypes();
+    let byDay = _mixTypeCache.get(types);
+    if (!byDay) { byDay = new Map(); _mixTypeCache.set(types, byDay); }
+    let t = byDay.get(dayIdx);
+    if (t === undefined) {
+      const m = _mixDay(dayIdx);
+      if (m.lucky) {
+        t = types[Math.floor(m.r * types.length)];
+      } else {
+        const { urn, pos } = _mixUrnSlot(dayIdx);
+        t = _mixUrn(urn)[pos];
+      }
+      if (byDay.size > 32) byDay.clear();
+      byDay.set(dayIdx, t);
+    }
+    return t;
+  }
+
   function currentWeather(nowMs) {
     const now = nowMs == null ? Date.now() : nowMs;
     const dayIdx = Math.floor(now / DAY_MS);
     return {
       daily: dayIdx < DAILY_BIAS_FROM_DAY ? _hashedDailyType(dayIdx)
-        : (dayIdx < DAILY_URN_FROM_DAY ? _biasedDailyType(dayIdx) : _urnDailyType(dayIdx)),
+        : dayIdx < DAILY_URN_FROM_DAY ? _biasedDailyType(dayIdx)
+        : dayIdx < DAILY_MIX_FROM_DAY ? _urnDailyType(dayIdx) : _mixDailyType(dayIdx),
       weekly: _weeklyTypeForWeek(Math.floor(now / WEEK_MS)),
     };
   }
 
   // Tomorrow's daily-type odds, for the weather explainer's forecast. In
   // the urn era: each type's share of what's still in the urn (a fresh urn:
-  // all equal). Returns
+  // all equal). In the mixed era the coin isn't known ahead either:
+  // lucky × 1/n + (1 − lucky) × its share of the urn, so every type shows.
+  // Returns
   //   { startMs, weekly, newWeek, odds: [{ type, p, left }],
-  //     urn: { left, size, copies, fresh, gone: [types with none left] } | null }
+  //     urn: { left, size, copies, fresh, gone: [types with none left],
+  //            lucky (mixed era only: the share of lucky days) } | null }
   // with odds most likely first, or null before the weighted chain.
   function dailyForecast(nowMs) {
     const now = nowMs == null ? Date.now() : nowMs;
@@ -375,7 +456,18 @@
     const types = _weatherTypes();
     const odds = [];
     let urn = null;
-    if (day >= DAILY_URN_FROM_DAY) {
+    if (day >= DAILY_MIX_FROM_DAY) {
+      const slot = _mixUrnSlot(day);
+      const rest = _mixUrn(slot.urn).slice(slot.pos);   // what tomorrow would draw from, if it's an urn day
+      const left = new Map();
+      for (const t of rest) left.set(t, (left.get(t) || 0) + 1);
+      for (const t of types) {
+        const n = left.get(t) || 0;
+        odds.push({ type: t, p: DAILY_MIX_LUCKY / types.length + (1 - DAILY_MIX_LUCKY) * n / rest.length, left: n });
+      }
+      urn = { left: rest.length, size: slot.size, copies: DAILY_MIX_COPIES, fresh: slot.pos === 0,
+        gone: types.filter((t) => !left.get(t)), lucky: DAILY_MIX_LUCKY };
+    } else if (day >= DAILY_URN_FROM_DAY) {
       const slot = _dailyUrnSlot(day);
       const rest = _dailyUrn(slot.urn).slice(slot.pos);   // tomorrow's ball and every one after it
       const left = new Map();
@@ -2172,6 +2264,8 @@
   global.Spawns = {
     spawnsInBbox, generateCellAtTick, currentTick, isSpawnIdStale,
     currentWeather, dailyForecast, typeOdds, typePairOdds, DAILY_BIAS_FROM_DAY, DAILY_URN_FROM_DAY,
+    DAILY_MIX_FROM_DAY, DAILY_MIX_COPIES, DAILY_MIX_LUCKY,
+    _dailyMixTest: { isLucky: (day) => _mixDay(day).lucky },
     // Legendary stream (folded into spawnsInBbox; exposed for tests +
     // any future legendary-specific UI).
     legendariesInBbox, generateLegendaryAtTick, currentLegTick,
