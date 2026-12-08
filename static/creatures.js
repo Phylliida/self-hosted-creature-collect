@@ -9788,9 +9788,10 @@
       }
       #creatureInventory .speciesdex-view { display: none; }
       #creatureInventory .speciesdex-view.show { display: flex; flex-direction: column; }
+      /* Under the title, above the buttons, like the pokédex's counts. */
       #creatureInventory .completion-stats,
       #creatureInventory .speciesdex-stats {
-        text-align: center; font-size: 12px; opacity: 0.8; margin: 2px 0 10px;
+        text-align: center; font-size: 12px; opacity: 0.8; margin: 0 0 10px;
       }
       /* Filter chips (Non-Evolved Only, Incomplete Only) — short labels
          that don't change; a plain outlined button when off, accent-filled when
@@ -11903,12 +11904,12 @@
         <div class="completion-view">
           <button class="completion-back" type="button" aria-label="back">←</button>
           <h3 class="subview-title">Completion</h3>
+          <div class="completion-stats"></div>
           <button class="bag-craft completion-dex-btn" type="button" style="display:none">Pokédex</button>
           <div class="completion-actions">
             <button class="completion-filter" type="button" aria-pressed="false" title="Only non-evolved species, the ones you can catch or hatch">Non-Evolved Only</button>
             <button class="completion-summary-btn" type="button">Summary</button>
           </div>
-          <div class="completion-stats"></div>
           <div class="search-row">
             <div class="ac-field">
               <input id="completionSearch" type="search" placeholder="Species" autocomplete="off">
@@ -11925,12 +11926,12 @@
         <div class="speciesdex-view">
           <button class="speciesdex-back" type="button" aria-label="back">←</button>
           <h3 class="subview-title speciesdex-title">Dex</h3>
+          <div class="speciesdex-stats"></div>
           <div class="completion-actions">
             <button class="speciesdex-filter" type="button" aria-pressed="false" title="Only non-evolved partners, the ones you can catch or hatch">Non-Evolved Only</button>
             <button class="speciesdex-incomplete" type="button" aria-pressed="false" title="Hide rows whose two fusions are both seen">Incomplete Only</button>
             <button class="speciesdex-summary-btn" type="button">Summary</button>
           </div>
-          <div class="speciesdex-stats"></div>
           <div class="search-row">
             <div class="ac-field">
               <input id="speciesdexSearch" type="search" placeholder="Partner species" autocomplete="off">
