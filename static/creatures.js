@@ -9733,8 +9733,10 @@
         display: none;
       }
       #creatureInventory .pokedex-card.ready .pokedex-art img { display: block; }
-      /* Completion button at the top of the pokédex reuses .bag-craft. */
-      #creatureInventory .pokedex-completion-btn { margin: 0 auto 10px; }
+      /* Completion button at the top of the pokédex reuses .bag-craft, as
+         does the completion list's Pokédex button (Completion first only). */
+      #creatureInventory .pokedex-completion-btn,
+      #creatureInventory .completion-dex-btn { margin: 0 auto 10px; }
       /* ── Completion view + species-dex view ───────────────────── */
       #creatureInventory .completion-view { display: none; }
       #creatureInventory .completion-view.show { display: flex; flex-direction: column; }
@@ -11901,6 +11903,7 @@
         <div class="completion-view">
           <button class="completion-back" type="button" aria-label="back">←</button>
           <h3 class="subview-title">Completion</h3>
+          <button class="bag-craft completion-dex-btn" type="button" style="display:none">Pokédex</button>
           <div class="completion-actions">
             <button class="completion-filter" type="button" aria-pressed="false" title="Only non-evolved species, the ones you can catch or hatch">Non-Evolved Only</button>
             <button class="completion-summary-btn" type="button">Summary</button>
@@ -12305,8 +12308,19 @@
     // Pack swap (⇄ next to the pack name) → pack picker.
     panel.querySelector('.pack-swap-btn').addEventListener('click', _showPackPicker);
     // Completion button (top of the pokédex) → species-completion list.
-    panel.querySelector('.pokedex-completion-btn').addEventListener('click',
-      () => pushView({ view: 'completion' }));
+    // With Completion first on and the list right under this pokédex,
+    // it goes back to it rather than stacking another copy.
+    panel.querySelector('.pokedex-completion-btn').addEventListener('click', () => {
+      if (_completionFirstOn() && _viewBelowIs('completion')) { popView(); return; }
+      pushView({ view: 'completion' });
+    });
+    // Pokédex button (top of the completion list, Completion first only):
+    // the same pokédex the Dex button opens otherwise, or back to it when
+    // it's the view under this one.
+    panel.querySelector('.completion-dex-btn').addEventListener('click', () => {
+      if (_viewBelowIs('pokedex')) { popView(); return; }
+      showPokedex();
+    });
     // Non-evolved filter toggle in the completion header. Shared with the
     // species-partner grid (see _nonEvolvedOnly). Reset scroll so the
     // (now shorter/longer) list starts from the top after re-rendering.
@@ -12775,6 +12789,7 @@
         // Back-nav also restores the name/type filters; a fresh push
         // starts with an empty name search.
         _applyDexFilters(panel, 'completion', top.filters || null);
+        applyCompletionFirst();
         // Show first so virtualizeGrid's offsetParent check passes, then
         // restore any saved scroll before the grid's first paint.
         panel.querySelector('.completion-view').classList.add('show');
@@ -13305,6 +13320,33 @@
     } else {
       pushView({ view: 'pokedex', opts: o });
     }
+  }
+
+  // Settings → "Completion first" (cc.completionFirst, in the save file):
+  // the header's Dex button opens the Completion list, which then shows a
+  // Pokédex button at its top, for players who go there first anyway.
+  // Off, Dex opens the pokédex exactly as before and the button stays
+  // hidden. Pack mode keeps its own dex either way.
+  const COMPLETION_FIRST_KEY = 'cc.completionFirst';
+  function _completionFirstOn() {
+    try { return localStorage.getItem(COMPLETION_FIRST_KEY) === '1'; } catch { return false; }
+  }
+  function _onDexButton(e) {
+    if (_completionFirstOn() && !(global.Packs && global.Packs.isSoloMode && global.Packs.isSoloMode())) {
+      pushView({ view: 'completion' });
+      return;
+    }
+    showPokedex(e);
+  }
+  function _viewBelowIs(view) {
+    const below = _viewStack[_viewStack.length - 2];
+    return !!below && below.view === view;
+  }
+  // Show / hide the completion list's Pokédex button (also called by the
+  // Settings toggle, so a flip while the list is open shows at once).
+  function applyCompletionFirst() {
+    const btn = document.querySelector('#creatureInventory .completion-dex-btn');
+    if (btn) btn.style.display = _completionFirstOn() ? '' : 'none';
   }
 
   function showCandy() {
@@ -20456,7 +20498,7 @@
       { cls: 'bag-link', label: 'Bag', svg: _ACTION_ICON_SVG.bag, onClick: showBag },
       { cls: 'daycare-link', label: 'Daycare', svg: _ACTION_ICON_SVG.daycare, onClick: showDaycare },
       { cls: 'eggs-link', label: 'Eggs', svg: _ACTION_ICON_SVG.eggs, onClick: showEggs },
-      { cls: 'pokedex-link', label: 'Dex', svg: _ACTION_ICON_SVG.dex, onClick: showPokedex },
+      { cls: 'pokedex-link', label: 'Dex', svg: _ACTION_ICON_SVG.dex, onClick: _onDexButton },
       { cls: 'stats-link', label: 'Stats', svg: _ACTION_ICON_SVG.stats, onClick: showStats },
     ];
     // Aurora theme: game-menu tiles with both the icon and the label.
@@ -25809,6 +25851,7 @@
     // toggle takes effect immediately (see rerenderRadarMarkers).
     rerenderRadar: rerenderRadarMarkers,
     applyArtOnly,
+    applyCompletionFirst,
     // Collection persistence now lives in IndexedDB (creature-collection-v1).
     // ready() resolves when the in-memory caches have hydrated + the
     // one-time localStorage→IDB migration has run. Export/import in

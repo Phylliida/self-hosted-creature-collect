@@ -4304,6 +4304,10 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
       <label for="levelSizeToggle">Show pokémon level and height</label>
       <input type="checkbox" id="levelSizeToggle">
     </div>
+    <div class="row" title="The Dex button opens the Completion list first, with a Pokédex button at its top, for when that's where you usually go.">
+      <label for="completionFirstToggle">Completion first (Dex opens Completion)</label>
+      <input type="checkbox" id="completionFirstToggle">
+    </div>
     <div class="settings-subsection">
       <h4 class="settings-subsection-title">
         Visibility
@@ -9827,6 +9831,8 @@ function fmtDate(ts) {
     { key: 'cc.showLevelSize',        values: _ONOFF },
     // Default-OFF: only '1' hides autogen spawns (creatures.js).
     { key: 'cc.artOnlySpawns',        values: _ONOFF },
+    // Default-OFF: only '1' makes Dex open Completion (creatures.js).
+    { key: 'cc.completionFirst',      values: _ONOFF },
     { key: 'cc.buildingPois',         values: _ONOFF },
     { key: 'cc.renderBuildings',      values: _ONOFF },
     { key: 'cc.renderTransitLines',   values: _ONOFF },
@@ -21477,6 +21483,20 @@ function fmtDate(ts) {
     });
   }
 
+  // "Completion first" — creatures.js reads cc.completionFirst when Dex is
+  // tapped; applyCompletionFirst() shows / hides the completion list's
+  // Pokédex button at once.
+  const completionFirstToggle = document.getElementById('completionFirstToggle');
+  if (completionFirstToggle) {
+    completionFirstToggle.checked = localStorage.getItem('cc.completionFirst') === '1';
+    completionFirstToggle.addEventListener('change', () => {
+      localStorage.setItem('cc.completionFirst', completionFirstToggle.checked ? '1' : '0');
+      if (window.Creatures && typeof window.Creatures.applyCompletionFirst === 'function') {
+        window.Creatures.applyCompletionFirst();
+      }
+    });
+  }
+
   // "Snap legendaries to roads/POIs" — default ON (unset key means on).
   // The provider swap clears the engine's snap cache, so legendaries
   // re-resolve to raw/snapped positions on the next overlay refresh.
@@ -21899,6 +21919,13 @@ function fmtDate(ts) {
         }
       } catch (e) { console.error(e); }
     }
+
+    setChecked('completionFirstToggle', on('cc.completionFirst'));
+    try {
+      if (window.Creatures && typeof window.Creatures.applyCompletionFirst === 'function') {
+        window.Creatures.applyCompletionFirst();
+      }
+    } catch (e) { console.error(e); }
 
     setChecked('levelSizeToggle', on('cc.showLevelSize'));
     if (typeof window._applyLevelSize === 'function') window._applyLevelSize();
