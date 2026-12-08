@@ -7675,10 +7675,17 @@
       #creatureInventory .eggs-grid-zone.drop-active {
         background: var(--ui-hover, rgba(0,0,0,0.06));
       }
+      /* Tiles take every touch (touch-action: none, for dragging eggs to
+         the incubator), so the grid leaves a 20 px lane at each side for
+         a finger to scroll the list. The 16 px gap keeps a tile's stack
+         count clear of its neighbour's New/Fresh pill; the 72 px minimum
+         keeps three columns on a phone (86 would drop to two, 64 adds a
+         fourth). */
       #creatureInventory .eggs-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
-        gap: 8px;
+        grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+        gap: 16px;
+        margin: 0 20px;
       }
       #creatureInventory .egg-tile {
         position: relative;
