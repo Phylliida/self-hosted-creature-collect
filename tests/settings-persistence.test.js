@@ -57,7 +57,8 @@ function makeEnv() {
    'lockRotateToggle', 'memBadgeToggle', 'debugConsoleToggle', 'buildingPoisToggle',
    'renderBuildingsToggle', 'renderTransitLinesToggle', 'renderHousenumbersToggle',
    'showPanelToggle', 'legendarySnapToggle', 'bubbleSnapToggle', 'levelSizeToggle',
-   'showRouteBtnToggle', 'showTransitBtnToggle', 'showPinBtnToggle', 'showZoomBtnsToggle'].forEach((id) => el(id, 'checkbox'));
+   'showRouteBtnToggle', 'showTransitBtnToggle', 'showPinBtnToggle', 'showZoomBtnsToggle',
+   'showCompassToggle'].forEach((id) => el(id, 'checkbox'));
   ['clockFormatSelect', 'timezoneSelect', 'routingWalkWeight', 'routingTransferMin',
    'unitsSelect', 'backupName'].forEach((id) => el(id, 'select'));
   // The timezone <select> is populated from this device's Intl data; the
@@ -424,31 +425,32 @@ function makeEnv() {
     'the old first-write-only creature-sort guard is gone');
 }
 
-// --- map buttons (directions / transit / pin / zoom) -----------------------
+// --- map buttons (directions / transit / pin / zoom / compass) -------------
 // Default ON (unset shows, only '0' hides), all four in the save, and a Load
 // re-syncs both the checkboxes and the <html> classes that hide them.
 {
   const { sandbox, store, els } = makeEnv();
-  const keys = ['cc.showRouteBtn', 'cc.showTransitBtn', 'cc.showPinBtn', 'cc.showZoomBtns'];
+  const keys = ['cc.showRouteBtn', 'cc.showTransitBtn', 'cc.showPinBtn', 'cc.showZoomBtns', 'cc.showCompass'];
   const tableKeys = new Set(sandbox.SAVED_SETTINGS.map((s) => s.key));
   keys.forEach((k) => ok(tableKeys.has(k), `${k} is in SAVED_SETTINGS`));
   const cls = sandbox.document.documentElement.classList.set;
   sandbox.window._applySettingsFromStorage();
-  ok(['showRouteBtnToggle', 'showTransitBtnToggle', 'showPinBtnToggle', 'showZoomBtnsToggle']
+  ok(['showRouteBtnToggle', 'showTransitBtnToggle', 'showPinBtnToggle', 'showZoomBtnsToggle', 'showCompassToggle']
     .every((id) => els.get(id).checked === true), 'map buttons: all shown when unset');
   ok(cls.size === 0, 'map buttons: no hide classes when unset');
   // A save that hides the pin and zoom buttons.
-  const n = sandbox.restoreSavedSettings({ 'cc.showPinBtn': '0', 'cc.showZoomBtns': '0', 'cc.showRouteBtn': '1' });
-  ok(n === 3, `map buttons: restored from the save (${n})`);
+  const n = sandbox.restoreSavedSettings({ 'cc.showPinBtn': '0', 'cc.showZoomBtns': '0', 'cc.showRouteBtn': '1', 'cc.showCompass': '0' });
+  ok(n === 4, `map buttons: restored from the save (${n})`);
   sandbox.window._applySettingsFromStorage();
   ok(els.get('showPinBtnToggle').checked === false && els.get('showZoomBtnsToggle').checked === false
-    && els.get('showRouteBtnToggle').checked === true && els.get('showTransitBtnToggle').checked === true,
+    && els.get('showRouteBtnToggle').checked === true && els.get('showTransitBtnToggle').checked === true
+    && els.get('showCompassToggle').checked === false,
     'map buttons: checkboxes re-synced after Load');
-  ok(cls.has('cc-hide-pin-btn') && cls.has('cc-hide-zoom-btns') && !cls.has('cc-hide-route-btn')
+  ok(cls.has('cc-hide-pin-btn') && cls.has('cc-hide-zoom-btns') && cls.has('cc-hide-compass') && !cls.has('cc-hide-route-btn')
     && !cls.has('cc-hide-transit-btn'), 'map buttons: hide classes re-applied after Load');
   // Collected for the next save.
   const out = sandbox.collectSavedSettings();
-  ok(out['cc.showPinBtn'] === '0' && out['cc.showZoomBtns'] === '0', 'map buttons: carried into the next save');
+  ok(out['cc.showPinBtn'] === '0' && out['cc.showZoomBtns'] === '0' && out['cc.showCompass'] === '0', 'map buttons: carried into the next save');
   // And back on.
   store.set('cc.showPinBtn', '1');
   sandbox.window._applySettingsFromStorage();

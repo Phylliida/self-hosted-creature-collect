@@ -2228,14 +2228,18 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
   html.cc-zoom-locked .maplibregl-ctrl-compass { border-top: 0; }
   /* Settings → Map buttons: hide the ones a player doesn't use (classes on
      <html> from _applyMapButtons; all shown by default). Zoom hides just
-     + / −, like Lock zoom (pinch still zooms); the compass stays unless
-     Lock rotate hides it too, and then the empty group goes. */
+     + / −, like Lock zoom (pinch still zooms); Compass hides the compass,
+     like Lock rotate (twisting still rotates). With both halves gone,
+     whichever way, the empty group goes. */
   html.cc-hide-route-btn .cc-route-ctrl,
   html.cc-hide-transit-btn .cc-transit-ctrl,
   html.cc-hide-pin-btn .cc-pin-ctrl,
   html.cc-hide-zoom-btns .maplibregl-ctrl-zoom-in,
   html.cc-hide-zoom-btns .maplibregl-ctrl-zoom-out,
-  html.cc-hide-zoom-btns.cc-rotate-locked .cc-nav-ctrl {
+  html.cc-hide-compass .maplibregl-ctrl-compass,
+  html.cc-hide-zoom-btns.cc-rotate-locked .cc-nav-ctrl,
+  html.cc-zoom-locked.cc-hide-compass .cc-nav-ctrl,
+  html.cc-hide-zoom-btns.cc-hide-compass .cc-nav-ctrl {
     display: none;
   }
   html.cc-hide-zoom-btns .maplibregl-ctrl-compass { border-top: 0; }
@@ -4366,6 +4370,10 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
       <div class="row" title="The + and − zoom buttons. Pinching still zooms with them hidden.">
         <label for="showZoomBtnsToggle">Zoom + / −</label>
         <input type="checkbox" id="showZoomBtnsToggle" checked>
+      </div>
+      <div class="row" title="The compass button, which turns the map back to north with a tap. With it hidden, a twisted map has to be turned back by hand; Lock rotate stops twisting altogether.">
+        <label for="showCompassToggle">Compass</label>
+        <input type="checkbox" id="showCompassToggle" checked>
       </div>
     </div>
     <div class="row" id="appDataRow">
@@ -9870,6 +9878,7 @@ function fmtDate(ts) {
     { key: 'cc.showTransitBtn',       values: _ONOFF },
     { key: 'cc.showPinBtn',           values: _ONOFF },
     { key: 'cc.showZoomBtns',         values: _ONOFF },
+    { key: 'cc.showCompass',          values: _ONOFF },
     { key: 'cc.buildingPois',         values: _ONOFF },
     { key: 'cc.renderBuildings',      values: _ONOFF },
     { key: 'cc.renderTransitLines',   values: _ONOFF },
@@ -21646,8 +21655,9 @@ function fmtDate(ts) {
     }
   }
 
-  // Settings → Map buttons: show / hide the directions, transit, pin and
-  // zoom (+ / −) buttons, to cut clutter for players who don't use them.
+  // Settings → Map buttons: show / hide the directions, transit, pin, zoom
+  // (+ / −) and compass buttons, to cut clutter for players who don't use
+  // them.
   // All shown by default: only an explicit '0' hides one. Classes on
   // <html>; the CSS sits with the zoom / rotate lock rules. Exposed on
   // window so _applySettingsFromStorage can re-apply after a Load.
@@ -21656,6 +21666,7 @@ function fmtDate(ts) {
     ['showTransitBtnToggle', 'cc.showTransitBtn', 'cc-hide-transit-btn'],
     ['showPinBtnToggle',     'cc.showPinBtn',     'cc-hide-pin-btn'],
     ['showZoomBtnsToggle',   'cc.showZoomBtns',   'cc-hide-zoom-btns'],
+    ['showCompassToggle',    'cc.showCompass',    'cc-hide-compass'],
   ];
   window._applyMapButtons = function () {
     for (const [id, key, cls] of MAP_BUTTON_TOGGLES) {
