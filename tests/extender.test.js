@@ -279,7 +279,7 @@ ok(/function markSpawnCaught\(spawnId\) \{[^}]*_forgetExtended\(spawnId\);/.test
 // ── Wiring ──
 ok(/<button class="bag-craft bag-incense" type="button">Incense<\/button>`\n\s*\+ `<button class="bag-craft bag-recipes" type="button">Craft<\/button>`/.test(src),
   'the bag has Craft right after Incense');
-ok(/case 'recipes':\s*renderRecipes\(top\.item\);/.test(src) && /querySelector\('\.recipes-back'\)\.addEventListener\('click', popView\)/.test(src),
+ok(/case 'recipes': \{[\s\S]{0,400}?else renderRecipes\(top\.item\);/.test(src) && /querySelector\('\.recipes-back'\)\.addEventListener\('click', popView\)/.test(src),
   'the Craft view is on the view stack (Back pops it), frames carry the recipe');
 
 // ── Craft menu → recipe ──
