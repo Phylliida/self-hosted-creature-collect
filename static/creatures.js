@@ -9740,11 +9740,12 @@
         flex: none; font-size: clamp(9px, 2.7vw, 11px); color: var(--ui-muted, #666); white-space: nowrap;
       }
       /* The bag's incense: the same grid, in the scrolling list (rows size
-         to their orbs instead of sharing a fitted sheet), empty ones faded. */
+         to their orbs instead of sharing a fitted sheet), empty ones faded
+         (still tappable: they open Craft incense for that type). */
       #creatureInventory .bag-incense-hint { margin: 0 0 2px; }
       #creatureInventory .bag-incense-grid { grid-template-rows: none; padding: 0; }
       #creatureInventory .bag-incense-grid .craft-orb-img { flex: none; height: 44px; }
-      #creatureInventory .bag-incense-grid .craft-orb:disabled { opacity: 0.4; cursor: default; transform: none; }
+      #creatureInventory .bag-incense-grid .craft-orb.bag-incense-out { opacity: 0.4; }
       #creatureInventory .craft-chosen { text-align: center; margin: 0 0 10px; }
       #creatureInventory .craft-chip {
         display: inline-flex; align-items: center; gap: 6px;
@@ -12987,10 +12988,15 @@
         renderEggs();
         panel.querySelector('.eggs-view').classList.add('show');
         return;
-      case 'bag':
+      case 'bag': {
         renderBag();
         panel.querySelector('.bag-view').classList.add('show');
+        // Back into the bag lands where it was (its incense grid sends you
+        // off from mid-list); a fresh bag starts at the top.
+        const sheet = panel.querySelector('.sheet');
+        if (sheet) sheet.scrollTop = (top.scrollY || 0);
         return;
+      }
       case 'craft':
         renderCraft();
         panel.querySelector('.craft-view').classList.add('show');
@@ -14584,8 +14590,13 @@
       if (gb) gb.addEventListener('click', showGifts);
       const rb = body.querySelector('.bag-recipes');
       if (rb) rb.addEventListener('click', () => pushView({ view: 'recipes' }));
+      // Have one: use it. Out of it: craft one.
       body.querySelectorAll('.bag-incense-orb').forEach((btn) => {
-        btn.addEventListener('click', () => _confirmUseIncense(btn.dataset.incense));
+        btn.addEventListener('click', () => {
+          const t = btn.dataset.incense;
+          if ((readBag()[_incenseKey(t)] || 0) > 0) _confirmUseIncense(t);
+          else showCraftFor(t);
+        });
       });
       body.querySelectorAll('.bag-use-community').forEach((btn) => {
         btn.addEventListener('click', _confirmUseCommunityPass);
@@ -14644,10 +14655,10 @@
     // Incense is one grid of every type (Craft incense's layout, so each
     // type is always in the same place), with what it does said once.
     const incenseGrid = () => `<div class="craft-hint bag-incense-hint">Each burns for 30 min: extra pokémon of its type,`
-      + ` with double the shiny rate. Tap one to use it.</div><div class="craft-grid bag-incense-grid">`
+      + ` with double the shiny rate. Tap one to use it, or a faded one to craft it.</div><div class="craft-grid bag-incense-grid">`
       + ALL_TYPES.map((t) => {
         const n = bag[_incenseKey(t)] || 0;
-        return `<button class="craft-orb bag-incense-orb" type="button" data-incense="${t}"${n ? '' : ' disabled'}>`
+        return `<button class="craft-orb bag-incense-orb${n ? '' : ' bag-incense-out'}" type="button" data-incense="${t}">`
           + `<img class="craft-orb-img" src="${escapeHtml(_incenseIcon(t))}" alt="">`
           + `<span class="craft-orb-name">${escapeHtml(global.Types.displayName(t))}</span>`
           + `<span class="craft-orb-count">×${n}</span></button>`;
@@ -16914,8 +16925,16 @@
     _craftState = { step: 1, type: null, eggId: null };
     pushView({ view: 'craft' });
   }
+  // The bag's incense grid, a type you're out of: straight to its egg list.
+  // The frame remembers it started at step 2, so Back from there (even
+  // after a Cancel on the confirm step) is the bag, not a grid never seen.
+  function showCraftFor(type) {
+    _craftState = { step: 2, type, eggId: null };
+    pushView({ view: 'craft', first: 2 });
+  }
   function _craftBack() {
-    if (_craftState.step > 1) {
+    const top = _viewStack[_viewStack.length - 1];
+    if (_craftState.step > ((top && top.first) || 1)) {
       _craftState.step -= 1;
       if (_craftState.step < 2) _craftState.type = null;
       if (_craftState.step < 3) _craftState.eggId = null;
