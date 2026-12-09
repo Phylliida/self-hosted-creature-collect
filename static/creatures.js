@@ -12998,13 +12998,16 @@
         return;
       }
       case 'craft':
-        renderCraft();
-        panel.querySelector('.craft-view').classList.add('show');
+      case 'recipes': {
+        // Fresh screens start at the top, not wherever the bag was
+        // scrolled (the incense grid opens Craft incense from mid-list).
+        const sheet = panel.querySelector('.sheet');
+        if (sheet) sheet.scrollTop = (top.scrollY || 0);
+        if (top.view === 'craft') renderCraft();
+        else renderRecipes(top.item);
+        panel.querySelector('.' + top.view + '-view').classList.add('show');
         return;
-      case 'recipes':
-        renderRecipes(top.item);
-        panel.querySelector('.recipes-view').classList.add('show');
-        return;
+      }
       case 'focus':
         renderFocus();
         panel.querySelector('.focus-view').classList.add('show');
@@ -14713,9 +14716,10 @@
       const mins = Math.ceil(incenseRemainingMs() / 60000);
       msg += `\n\nThis replaces your active ${global.Types.displayName(active.type)} Incense (~${mins} min left).`;
     }
-    if (!confirm(msg)) return;
-    if (activateIncense(type)) renderBag();
-    else alert(`You have no ${tn} Incense.`);
+    if (!confirm(msg)) return false;
+    if (activateIncense(type)) { renderBag(); return true; }
+    alert(`You have no ${tn} Incense.`);
+    return false;
   }
 
   // ── Craft: convert an egg into incense ──
@@ -17117,15 +17121,9 @@
       });
       body.querySelector('.craft-tobag').addEventListener('click', popView);
       // Burn one straight away and land on the bag, whose banner shows it
-      // lit. Only asks when it would replace an incense already burning.
+      // lit. Asks first, exactly as the bag's Use does.
       body.querySelector('.craft-use').addEventListener('click', () => {
-        const active = readActiveIncense();
-        if (active) {
-          const mins = Math.ceil(incenseRemainingMs() / 60000);
-          if (!confirm(`Use ${global.Types.displayName(st.type)} Incense now?\n\nThis replaces your active ${global.Types.displayName(active.type)} Incense (~${mins} min left).`)) return;
-        }
-        if (activateIncense(st.type)) popView();
-        else alert(`You have no ${global.Types.displayName(st.type)} Incense.`);
+        if (_confirmUseIncense(st.type)) popView();
       });
     });
   }

@@ -3,7 +3,7 @@
 // incense straight at that type's egg list, and Back from there returns to
 // the bag, even after a Cancel on the confirm step resets the craft state.
 // The Bag → Incense route (grid first) steps back through the grid as
-// before.
+// before. Craft screens open at the top; Use Now asks like the bag's Use.
 //
 // Run: node tests/craft-from-bag.test.js
 'use strict';
@@ -96,6 +96,38 @@ ok(/if \(\(readBag\(\)\[_incenseKey\(t\)\] \|\| 0\) > 0\) _confirmUseIncense\(t\
   'bag grid tap: have one → use it, out of it → craft it');
 ok(!/bag-incense-orb[^`]*disabled/.test(src) && /bag-incense-orb\$\{n \? '' : ' bag-incense-out'\}/.test(src),
   'faded orbs are tappable (a class, not disabled)');
+
+// Craft screens open at the top, whatever the bag's scroll (it used to
+// carry over when the grid sent you there from mid-list).
+{
+  const at = src.indexOf("      case 'craft':\n      case 'recipes': {");
+  const block = at >= 0 ? src.slice(at, src.indexOf('        return;', at)) : '';
+  ok(/sheet\.scrollTop = \(top\.scrollY \|\| 0\);[\s\S]*renderCraft\(\)/.test(block),
+    'craft / recipes set the sheet scroll (a fresh frame: the top) before rendering');
+}
+// Use Now (after crafting) asks exactly like the bag's Use.
+{
+  const ctx = { msgs: [], answer: false, used: 0, bagRenders: 0, active: null };
+  ctx.global = { Types: { isValid: () => true, displayName: (t) => t[0] + t.slice(1).toLowerCase() } };
+  ctx.readActiveIncense = () => ctx.active;
+  ctx.incenseRemainingMs = () => 12 * 60000;
+  ctx.confirm = (m) => { ctx.msgs.push(m); return ctx.answer; };
+  ctx.alert = () => {};
+  ctx.activateIncense = () => { ctx.used++; return true; };
+  ctx.renderBag = () => { ctx.bagRenders++; };
+  ctx.Math = Math;
+  vm.createContext(ctx);
+  vm.runInContext(extract('function _confirmUseIncense('), ctx);
+  ok(ctx._confirmUseIncense('FIRE') === false && ctx.used === 0 && /^Use Fire Incense\?\n\nFor 30 minutes/.test(ctx.msgs[0]),
+    'it asks "Use Fire Incense? For 30 minutes…"; No uses nothing and reports false');
+  ctx.answer = true;
+  ok(ctx._confirmUseIncense('FIRE') === true && ctx.used === 1, 'Yes uses it and reports true');
+  ctx.active = { type: 'WATER' };
+  ctx._confirmUseIncense('FIRE');
+  ok(/This replaces your active Water Incense \(~12 min left\)/.test(ctx.msgs[2]), 'and mentions the one it would replace');
+  ok(/querySelector\('\.craft-use'\)\.addEventListener\('click', \(\) => \{\s*if \(_confirmUseIncense\(st\.type\)\) popView\(\);\s*\}\);/.test(src),
+    'Use Now goes through that same confirm, then back to the bag');
+}
 
 console.log(`craft-from-bag: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
