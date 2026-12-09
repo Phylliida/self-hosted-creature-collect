@@ -112,6 +112,7 @@ function makeEnv(opts) {
     VISIBILITY_RADIUS_M: 100,
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     readCaughtSpawnIds: () => new Set(),
+    _extendedSpawns: () => [],   // no Extender targets (tests/extender.test.js covers them)
     _logCreatureError: () => {},
     _refreshSpawnsNow: () => { calls.refresh++; },
     refreshRadarMarkers: () => { calls.radar++; },

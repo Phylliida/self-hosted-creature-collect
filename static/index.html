@@ -1300,7 +1300,8 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
   html[data-theme="wood"] #directionsPanel,
   html[data-theme="wood"] #transitPanel .sheet,
   html[data-theme="wood"] #favPanel .sheet,
-  html[data-theme="wood"] #pinBar {
+  html[data-theme="wood"] #pinBar,
+  html[data-theme="wood"] #extenderBar {
     background-color: #c08850;
     background-image:
       repeating-linear-gradient(
@@ -1366,7 +1367,8 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
   html[data-theme="metal"] #directionsPanel,
   html[data-theme="metal"] #transitPanel .sheet,
   html[data-theme="metal"] #favPanel .sheet,
-  html[data-theme="metal"] #pinBar {
+  html[data-theme="metal"] #pinBar,
+  html[data-theme="metal"] #extenderBar {
     background-color: #8a8a8a;
     background-image:
       /* horizontal brushed lines */
@@ -1496,7 +1498,8 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
   html[data-theme="tron"] #directionsPanel,
   html[data-theme="tron"] #transitPanel .sheet,
   html[data-theme="tron"] #favPanel .sheet,
-  html[data-theme="tron"] #pinBar {
+  html[data-theme="tron"] #pinBar,
+  html[data-theme="tron"] #extenderBar {
     background-color: #020810;
     background-image:
       repeating-linear-gradient(
@@ -3305,7 +3308,7 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
   .maplibregl-popup-tip { border-top-color: var(--ui-bg) !important;
                           border-bottom-color: var(--ui-bg) !important; }
   .maplibregl-popup-close-button { color: var(--ui-muted); }
-  #pinBar {
+  #pinBar, #extenderBar {
     position: absolute; top: 0; left: 0; right: 0; z-index: 25;
     padding: 12px 16px;
     padding-top: calc(12px + env(safe-area-inset-top));
@@ -3315,9 +3318,9 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
     display: none; gap: 10px; align-items: center;
     font-size: 13px;
   }
-  #pinBar.show { display: flex; }
-  #pinBar .hint { flex: 1; }
-  #pinBar button {
+  #pinBar.show, #extenderBar.show { display: flex; }
+  #pinBar .hint, #extenderBar .hint { flex: 1; }
+  #pinBar button, #extenderBar button {
     padding: 6px 12px; border-radius: var(--ui-radius);
     border: 1px solid var(--ui-border); background: var(--ui-input-bg);
     color: var(--ui-text); cursor: pointer; font-size: 13px;
@@ -3327,7 +3330,9 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
     color: var(--ui-accent-text);
   }
   html[data-theme="medieval"] #pinBar .hint,
-  html[data-theme="medieval"] #pinBar button {
+  html[data-theme="medieval"] #pinBar button,
+  html[data-theme="medieval"] #extenderBar .hint,
+  html[data-theme="medieval"] #extenderBar button {
     font-variant: small-caps; letter-spacing: 0.06em;
   }
   .temp-pin {
@@ -4043,6 +4048,12 @@ document.addEventListener('dragstart', (e) => { e.preventDefault(); }, true);
   <span class="hint">Drag the pin, then confirm</span>
   <button id="pinCancelBtn">Cancel</button>
   <button id="pinConfirmBtn" class="primary">Confirm</button>
+</div>
+<!-- Bag → Extender → Use: pick a radar pokémon (creatures.js startExtender).
+     Styled with #pinBar. -->
+<div id="extenderBar">
+  <span class="hint"></span>
+  <button id="extenderCancelBtn">Cancel</button>
 </div>
 <div id="poiCard">
   <button class="close cc-x-btn" id="poiCardClose" aria-label="close">×</button>
@@ -10188,6 +10199,9 @@ function fmtDate(ts) {
       // Active bonus incense (berry: {key, startMs}), same idea.
       activeBonusIncense: (window.Creatures && window.Creatures.getActiveBonusIncense)
         ? window.Creatures.getActiveBonusIncense() : null,
+      // Extender: this player's extended radar targets.
+      extendedSpawns: (window.Creatures && window.Creatures.getExtendedSpawns)
+        ? window.Creatures.getExtendedSpawns() : null,
       // Community day ({weekKey, count, active}) — weekly pass count and
       // any running session, so both survive device hops.
       communityDay: (window.Creatures && window.Creatures.getCommunityDay)
@@ -11171,6 +11185,11 @@ function fmtDate(ts) {
     if (data.activeBonusIncense && window.Creatures && window.Creatures.setActiveBonusIncenseState) {
       try { window.Creatures.setActiveBonusIncenseState(data.activeBonusIncense); }
       catch (e) { console.error('importActiveBonusIncense failed', e); }
+    }
+    // Extended radar targets: keeps the later end per target.
+    if (data.extendedSpawns && window.Creatures && window.Creatures.setExtendedSpawns) {
+      try { window.Creatures.setExtendedSpawns(data.extendedSpawns); }
+      catch (e) { console.error('importExtendedSpawns failed', e); }
     }
     // Community day — merge week stamp / pass count / active session
     // (newer week wins; same week merges; expired sessions ignored).

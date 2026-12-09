@@ -3220,6 +3220,9 @@
     const set = readCaughtSpawnIds();
     set.add(spawnId);
     writeCaughtSpawnIds(set);
+    // An extended target past its natural end would otherwise come back
+    // once its caught id is pruned (pruning goes by the natural window).
+    _forgetExtended(spawnId);
   }
   // Prune caught-spawn IDs whose creature has already aged out of the
   // sliding window. Spawn IDs encode the birth-tick — anything older
@@ -4995,6 +4998,208 @@
     const r = (ballMeta && ballMeta.catchShakeRate) || 0.65;
     const b = _activeBonus();
     return (b && b.calm) ? Math.cbrt((1 + r * r * r) / 2) : r;
+  }
+
+  // ── Extender ──
+  // Crafted in Bag → Craft from 5 candy of ONE legendary family. Using it
+  // puts the map in a pick mode ("tap a radar pokémon"); the tapped
+  // target's timer gets 8 more hours, just for this player, stacking.
+  // The spawn engine only knows natural lifetimes, so an extended target
+  // is kept as a copy of its spawn with a later expireMs
+  // (cc.extendedSpawns.v1, in the save file) that the radar and the
+  // nearby spawns merge in (_withExtended). A copy rather than a
+  // regeneration also pins its species (community day can change a
+  // regenerated one). Caught → forgotten (markSpawnCaught).
+  const EXTENDER_MS = 8 * 60 * 60 * 1000;
+  const EXTENDER_CANDY = 5;
+  const EXTENDED_SPAWNS_KEY = 'cc.extendedSpawns.v1';
+  ITEMS.extender = {
+    name: 'Extender',
+    desc: 'Adds 8 hours to a radar pokémon\'s timer, just for you. Use more to stack.',
+    icon: 'data:image/svg+xml,' + encodeURIComponent(
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>" +
+      "<defs><radialGradient id='c' cx='38%' cy='30%' r='75%'><stop offset='0' stop-color='#fff1c2'/><stop offset='0.5' stop-color='#f6b928'/><stop offset='1' stop-color='#b36b00'/></radialGradient>" +
+      "<radialGradient id='s' cx='40%' cy='30%' r='75%'><stop offset='0' stop-color='#f3e8ff'/><stop offset='0.5' stop-color='#a78bfa'/><stop offset='1' stop-color='#6d3fd6'/></radialGradient>" +
+      "<linearGradient id='g' x1='0' x2='1'><stop offset='0' stop-color='#eefaff'/><stop offset='1' stop-color='#bfe3f7'/></linearGradient></defs>" +
+      "<path d='M10.5 9C10.5 15 17.4 17.4 17.4 20C17.4 22.6 10.5 25 10.5 31H27.5C27.5 25 20.6 22.6 20.6 20C20.6 17.4 27.5 15 27.5 9Z' fill='url(#g)' stroke='#3f7fb0' stroke-width='1.1' stroke-linejoin='round'/>" +
+      "<path d='M12.6 12.6C13.9 15.4 17.4 17.2 18.2 19H19.8C20.6 17.2 24.1 15.4 25.4 12.6Z' fill='url(#s)'/>" +
+      "<path d='M19 19.2V25' stroke='#8b5cf6' stroke-width='1.1' stroke-linecap='round'/>" +
+      "<path d='M11.6 30.3C12.8 25.8 16.2 24.3 19 24.1C21.8 24.3 25.2 25.8 26.4 30.3Z' fill='url(#s)'/>" +
+      "<circle cx='16.7' cy='27.5' r='0.95' fill='#2a1660'/><circle cx='21.3' cy='27.5' r='0.95' fill='#2a1660'/>" +
+      "<path d='M17.9 28.8Q19 29.8 20.1 28.8' fill='none' stroke='#2a1660' stroke-width='0.8' stroke-linecap='round'/>" +
+      "<path d='M12.9 10.9C13.1 13 14.1 14.4 15.3 15.4' fill='none' stroke='#ffffff' stroke-width='1.3' stroke-linecap='round' opacity='0.85'/>" +
+      "<rect x='7.5' y='5' width='23' height='4.6' rx='2.2' fill='url(#c)' stroke='#7a4500' stroke-width='1.1'/>" +
+      "<rect x='7.5' y='30.4' width='23' height='4.6' rx='2.2' fill='url(#c)' stroke='#7a4500' stroke-width='1.1'/>" +
+      "<ellipse cx='12.4' cy='6.6' rx='2.6' ry='0.85' fill='#ffffff' opacity='0.7'/>" +
+      "<circle cx='31.6' cy='20' r='5.4' fill='#4ade80' stroke='#15803d' stroke-width='1.1'/>" +
+      "<path d='M31.6 17.3V22.7M28.9 20H34.3' stroke='#ffffff' stroke-width='1.9' stroke-linecap='round'/>" +
+      "</svg>"),
+    extender: true,   // bag Use button (renderBag)
+  };
+
+  let _extended = null;   // id -> spawn copy (expireMs = the extended end), lazily read
+  function _extendedMap() {
+    if (!_extended) {
+      try { _extended = JSON.parse(localStorage.getItem(EXTENDED_SPAWNS_KEY) || '{}') || {}; } catch { _extended = {}; }
+    }
+    return _extended;
+  }
+  function _writeExtended() {
+    try { localStorage.setItem(EXTENDED_SPAWNS_KEY, JSON.stringify(_extended || {})); } catch (_) { /* quota */ }
+  }
+  // The extended targets still running, dropping any that have run out.
+  // [] when there are none, so callers keep their old path untouched.
+  function _extendedSpawns(nowMs) {
+    const m = _extendedMap();
+    const ids = Object.keys(m);
+    if (!ids.length) return [];
+    const now = nowMs == null ? Date.now() : nowMs;
+    const out = [];
+    let dropped = false;
+    for (const id of ids) {
+      if (m[id].expireMs > now) out.push(m[id]);
+      else { delete m[id]; dropped = true; }
+    }
+    if (dropped) _writeExtended();
+    return out;
+  }
+  // `list` (spawns) with each extended copy swapped in for its natural
+  // spawn, and the ones past their natural end appended.
+  function _withExtended(list, ext) {
+    const byId = new Map(ext.map((s) => [s.id, s]));
+    const out = list.map((s) => byId.get(s.id) || s);
+    const have = new Set(list.map((s) => s.id));
+    for (const s of ext) if (!have.has(s.id)) out.push(s);
+    return out;
+  }
+  // 8 more hours on top of whatever end it has now (natural or extended).
+  function extendSpawn(sp) {
+    const m = _extendedMap();
+    const prev = m[sp.id];
+    const base = Math.max(Date.now(), prev ? prev.expireMs : sp.expireMs);
+    m[sp.id] = Object.assign({}, prev || sp, { expireMs: base + EXTENDER_MS });
+    _writeExtended();
+    return m[sp.id];
+  }
+  function _forgetExtended(id) {
+    const m = _extendedMap();
+    if (m[id]) { delete m[id]; _writeExtended(); }
+  }
+  // Save-file hooks (index.html). Import keeps the later end per target
+  // and only adopts well-formed copies that haven't run out.
+  function getExtendedSpawns() { return Object.assign({}, _extendedMap()); }
+  function setExtendedSpawns(data) {
+    if (!data || typeof data !== 'object') return;
+    const m = _extendedMap(), now = Date.now();
+    for (const id of Object.keys(data)) {
+      const s = data[id];
+      if (!s || s.id !== id || typeof s.expireMs !== 'number' || !(s.expireMs > now)
+          || typeof s.lat !== 'number' || typeof s.lng !== 'number') continue;
+      if (!m[id] || m[id].expireMs < s.expireMs) m[id] = s;
+    }
+    _writeExtended();
+    if (typeof refreshRadarMarkers === 'function') refreshRadarMarkers(true);
+  }
+
+  // Crafting: 5 candy from one legendary family (the player picks which).
+  // By name, so a row doesn't move under the finger as its count drops.
+  function _legendaryCandyPiles() {
+    const candy = readCandy();
+    return Object.keys(candy)
+      .filter((k) => /^\d+$/.test(k) && candy[k] > 0 && isLegendarySpecies(+k))
+      .map((k) => ({ root: k, n: candy[k] }))
+      .sort((a, b) => speciesNameFor(a.root).localeCompare(speciesNameFor(b.root)));
+  }
+  function craftExtender(root) {
+    const candy = readCandyRaw();
+    const k = String(root);
+    if (!isLegendarySpecies(+k) || (candy[k] || 0) < EXTENDER_CANDY) return false;
+    const next = candy[k] - EXTENDER_CANDY;
+    if (next > 0) candy[k] = next;
+    else delete candy[k];
+    writeCandy(candy);
+    grantItem('extender', 1, { quiet: true });
+    return true;
+  }
+
+  // Using one: close the panel, make sure the radar is on, and wait for a
+  // tap on a radar target (its blip, or its real marker once in range).
+  // The Extender is only spent when a target is actually picked.
+  let _extenderPicking = false;
+  let _extenderBarTimer = null;
+  function _extenderBar(text, picking) {
+    const bar = document.getElementById('extenderBar');
+    if (!bar) return;
+    const hint = bar.querySelector('.hint');
+    const cancel = document.getElementById('extenderCancelBtn');
+    if (cancel && !cancel._ccWired) {
+      cancel._ccWired = true;
+      cancel.addEventListener('click', _stopExtender);
+    }
+    if (_extenderBarTimer) { clearTimeout(_extenderBarTimer); _extenderBarTimer = null; }
+    if (hint) hint.textContent = text;
+    if (cancel) cancel.style.display = picking ? '' : 'none';
+    bar.classList.add('show');
+  }
+  function startExtender() {
+    if ((readBag().extender || 0) < 1) { alert('You have no Extenders.'); return; }
+    hide();
+    if (!_radarActive) setRadarActive(true);
+    _extenderPicking = true;
+    _extenderBar('Using Extender: tap a radar pokémon', true);
+  }
+  function _stopExtender() {
+    _extenderPicking = false;
+    if (_extenderBarTimer) { clearTimeout(_extenderBarTimer); _extenderBarTimer = null; }
+    const bar = document.getElementById('extenderBar');
+    if (bar) bar.classList.remove('show');
+  }
+  // A tap while picking. Radar targets get the extension; anything else
+  // just gets a nudge, and picking goes on.
+  function _extenderTap(id) {
+    const rec = _radarMarkers.get(id);
+    if (!rec) {
+      _extenderBar('That one isn\'t on your radar: tap a radar pokémon', true);
+      return;
+    }
+    if (!consumeItem('extender', 1)) { _stopExtender(); alert('You have no Extenders.'); return; }
+    const ext = extendSpawn(rec.spawn);
+    _extenderPicking = false;
+    refreshRadarMarkers(true);
+    _refreshSpawnsNow();
+    _extenderBar('Extended: ' + fmtRemain(ext.expireMs - Date.now()) + ' left', false);
+    _extenderBarTimer = setTimeout(_stopExtender, 2500);
+  }
+
+  function renderRecipes() {
+    const body = document.querySelector('#creatureInventory .recipes-body');
+    if (!body) return;
+    const have = readBag().extender || 0;
+    const piles = _legendaryCandyPiles();
+    let h = `<div class="bag-row">`
+      + `<img class="bag-icon" src="${escapeHtml(ITEMS.extender.icon)}" alt="">`
+      + `<div class="bag-info"><div class="bag-name">Extender</div>`
+      + `<div class="bag-desc">${escapeHtml(ITEMS.extender.desc)}</div></div>`
+      + `<div class="bag-row-right"><div class="bag-count">×${have}</div></div></div>`;
+    h += `<div class="bag-section">Costs ${EXTENDER_CANDY} candy from one legendary</div>`;
+    if (!piles.length) {
+      h += `<div class="bag-empty">No legendary candy yet. Catching a legendary earns some.</div>`;
+    } else {
+      h += `<div class="candy-list">` + piles.map((p) => {
+        const id = +p.root;
+        const name = speciesNameFor(p.root);
+        return `<div class="candy-row">`
+          + `<div class="candy-icon" style="background-position: -${(id % CANDY_SHEET_COLS) * CANDY_CELL_PX}px -${Math.floor(id / CANDY_SHEET_COLS) * CANDY_CELL_PX}px" aria-hidden="true"></div>`
+          + `<span class="candy-name">${escapeHtml(name)} candy</span>`
+          + `<span class="candy-count">×${p.n}</span>`
+          + `<button class="bag-use recipe-craft" type="button" data-root="${escapeHtml(p.root)}"`
+          + (p.n < EXTENDER_CANDY ? ' disabled' : '') + `>Craft</button></div>`;
+      }).join('') + `</div>`;
+    }
+    body.innerHTML = h;
+    body.querySelectorAll('.recipe-craft').forEach((btn) => btn.addEventListener('click', () => {
+      if (craftExtender(btn.dataset.root)) renderRecipes();
+    }));
   }
 
   function typeChipsHtml(types) {
@@ -6882,6 +7087,7 @@
       #creatureInventory .eggs-back,
       #creatureInventory .bag-back,
       #creatureInventory .craft-back,
+      #creatureInventory .recipes-back,
       #creatureInventory .focus-back,
       #creatureInventory .focussession-back,
       #creatureInventory .community-back,
@@ -6947,6 +7153,7 @@
       #creatureInventory .eggs-back:hover,
       #creatureInventory .bag-back:hover,
       #creatureInventory .craft-back:hover,
+      #creatureInventory .recipes-back:hover,
       #creatureInventory .focus-back:hover,
       #creatureInventory .focussession-back:hover,
       #creatureInventory .community-back:hover,
@@ -8662,6 +8869,11 @@
       #creatureInventory .bag-craft:hover { background: var(--ui-hover, rgba(0,0,0,0.04)); }
       #creatureInventory .craft-view { display: none; }
       #creatureInventory .craft-view.show { display: flex; flex-direction: column; }
+      #creatureInventory .recipes-view { display: none; }
+      #creatureInventory .recipes-view.show { display: flex; flex-direction: column; }
+      /* Craft (recipes) view: the bag's rows; Craft greys out when short. */
+      #creatureInventory .recipes-view .candy-row .bag-use { margin-left: 4px; }
+      #creatureInventory .bag-use:disabled { opacity: 0.4; cursor: default; transform: none; }
       /* ── Focus mode ── */
       #creatureInventory .focus-view,
       #creatureInventory .focusuntil-view,
@@ -11147,7 +11359,7 @@
       @H button.close.cc-x-btn,
       @A .scroll-top-btn,
       @A :is(.detail-back, .pokedex-back, .fusion-back, .candy-back, .daycare-back,
-             .eggs-back, .bag-back, .craft-back, .focus-back, .focussession-back,
+             .eggs-back, .bag-back, .craft-back, .recipes-back, .focus-back, .focussession-back,
              .community-back, .communitypass-back, .artist-back, .xtool-back, .focusuntil-back, .tags-back, .gifts-back, .stats-back, .statsday-back,
              .gift-back, .giftcreate-back, .completion-back, .speciesdex-back) {
         width: 32px !important; height: 32px !important; min-height: 32px !important;
@@ -11182,7 +11394,7 @@
       @H .inventory-x { transform: translateY(1px); }
       @H .inventory-x:active { transform: translateY(1px) scale(0.9); }
       @A :is(.detail-back, .pokedex-back, .fusion-back, .candy-back, .daycare-back,
-             .eggs-back, .bag-back, .craft-back, .focus-back, .focussession-back,
+             .eggs-back, .bag-back, .craft-back, .recipes-back, .focus-back, .focussession-back,
              .community-back, .communitypass-back, .artist-back, .xtool-back, .focusuntil-back, .tags-back, .gifts-back, .stats-back, .statsday-back,
              .gift-back, .giftcreate-back, .completion-back, .speciesdex-back) {
         /* The 32px circle on the 30px title row: nudge it 1px up (transform,
@@ -11196,7 +11408,7 @@
       /* The ← glyph sits low in most fonts; draw the arrow as a mask in
          currentColor so it's dead centre in the circle. */
       @A :is(.detail-back, .pokedex-back, .fusion-back, .candy-back, .daycare-back,
-             .eggs-back, .bag-back, .craft-back, .focus-back, .focussession-back,
+             .eggs-back, .bag-back, .craft-back, .recipes-back, .focus-back, .focussession-back,
              .community-back, .communitypass-back, .artist-back, .xtool-back, .focusuntil-back, .tags-back, .gifts-back, .stats-back, .statsday-back,
              .gift-back, .giftcreate-back, .completion-back, .speciesdex-back)::before {
         content: ''; width: 16px; height: 16px;
@@ -11836,6 +12048,11 @@
           <h3 class="subview-title craft-title"><span class="craft-title-text">Craft</span><button class="cc-info-btn craft-info" type="button" aria-label="How incense works" title="How incense works">i</button></h3>
           <div class="craft-body"></div>
         </div>
+        <div class="recipes-view">
+          <button class="recipes-back" type="button" aria-label="back">←</button>
+          <h3 class="subview-title">Craft</h3>
+          <div class="recipes-body"></div>
+        </div>
         <div class="stats-view">
           <button class="stats-back" type="button" aria-label="back">←</button>
           <h3 class="subview-title">Stats</h3>
@@ -12278,6 +12495,7 @@
     panel.querySelector('.eggs-back').addEventListener('click', popView);
     panel.querySelector('.bag-back').addEventListener('click', popView);
     panel.querySelector('.craft-back').addEventListener('click', _craftBack);
+    panel.querySelector('.recipes-back').addEventListener('click', popView);
     panel.querySelector('.focus-back').addEventListener('click', popView);
     panel.querySelector('.focussession-back').addEventListener('click', popView);
     panel.querySelector('.community-back').addEventListener('click', popView);
@@ -12603,6 +12821,7 @@
     panel.querySelector('.eggs-view').classList.remove('show');
     panel.querySelector('.bag-view').classList.remove('show');
     panel.querySelector('.craft-view').classList.remove('show');
+    panel.querySelector('.recipes-view').classList.remove('show');
     panel.querySelector('.focus-view').classList.remove('show');
     panel.querySelector('.focussession-view').classList.remove('show');
     panel.querySelector('.community-view').classList.remove('show');
@@ -12720,6 +12939,10 @@
       case 'craft':
         renderCraft();
         panel.querySelector('.craft-view').classList.add('show');
+        return;
+      case 'recipes':
+        renderRecipes();
+        panel.querySelector('.recipes-view').classList.add('show');
         return;
       case 'focus':
         renderFocus();
@@ -14246,13 +14469,14 @@
     if (!panel) return;
     const body = panel.querySelector('.bag-body');
     if (!body) return;
-    // Launchers — always available (you craft from eggs, not from bag
-    // contents), so they show even when the bag is empty: Candy, Incense
-    // (crafting), Focus (focus mode), Gifts (same button style, short
-    // labels; each sub-view keeps its full title).
+    // Launchers — always available (you craft from eggs and candy, not
+    // from bag contents), so they show even when the bag is empty: Candy,
+    // Incense (crafting), Craft (the Extender), Focus (focus mode), Gifts
+    // (same button style, short labels; each sub-view keeps its full title).
     const craftBtnHtml = `<div class="bag-launchers">`
       + `<button class="bag-craft bag-candy" type="button">Candy</button>`
       + `<button class="bag-craft bag-incense" type="button">Incense</button>`
+      + `<button class="bag-craft bag-recipes" type="button">Craft</button>`
       + `<button class="bag-craft bag-focus" type="button">Focus</button>`
       + `<button class="bag-craft bag-gifts" type="button">Gifts</button>`
       + `</div>`;
@@ -14301,6 +14525,8 @@
       if (fb) fb.addEventListener('click', () => pushView({ view: 'focus' }));
       const gb = body.querySelector('.bag-gifts');
       if (gb) gb.addEventListener('click', showGifts);
+      const rb = body.querySelector('.bag-recipes');
+      if (rb) rb.addEventListener('click', () => pushView({ view: 'recipes' }));
       body.querySelectorAll('.bag-use').forEach((btn) => {
         btn.addEventListener('click', () => _confirmUseIncense(btn.dataset.incense));
       });
@@ -14309,6 +14535,9 @@
       });
       body.querySelectorAll('.bag-use-bonus').forEach((btn) => {
         btn.addEventListener('click', () => _confirmUseBonusIncense(btn.dataset.bonus));
+      });
+      body.querySelectorAll('.bag-use-extender').forEach((btn) => {
+        btn.addEventListener('click', startExtender);
       });
     };
     const bag = readBag();
@@ -14337,7 +14566,9 @@
           ? `<button class="bag-use bag-use-community" type="button">Use</button>`
           : (meta.bonusIncense
             ? `<button class="bag-use bag-use-bonus" type="button" data-bonus="${escapeHtml(key)}">Use</button>`
-            : ''));
+            : (meta.extender
+              ? `<button class="bag-use bag-use-extender" type="button">Use</button>`
+              : '')));
       const descHtml = meta.communityDay
         ? _communityPassDescHtml()
         : (meta.desc ? `<div class="bag-desc">${escapeHtml(meta.desc)}</div>` : '');
@@ -21655,6 +21886,8 @@
     // via touch/wheel events, not click, so this is safe for them.
     const onClick = (e) => {
       e.stopPropagation();
+      // Picking an Extender target: an in-range radar target counts too.
+      if (_extenderPicking) { _extenderTap(spawn.id); return; }
       openBattleScreen(spawn);
     };
     el.querySelector('.creature-placeholder').addEventListener('click', onClick);
@@ -22932,7 +23165,12 @@
     const bbox = [lng - lngPad, lat - latPad, lng + lngPad, lat + latPad];
     const caught = readCaughtSpawnIds();
     const keep = _artOnlyKeep();
-    return global.Spawns.spawnsInBbox(bbox).filter((s) =>
+    // Extender: this player's extended targets stay catchable past their
+    // natural end (the radius check below still applies).
+    let list = global.Spawns.spawnsInBbox(bbox);
+    const ext = _extendedSpawns();
+    if (ext.length) list = _withExtended(list, ext);
+    return list.filter((s) =>
       !caught.has(s.id)
       && (!focusOn || s.legendary || s.evolved)
       && metersBetween(lat, lng, s.lat, s.lng) <= r
@@ -23544,6 +23782,7 @@
       + '</div></div><img class="radar-marker-img" alt="" draggable="false">';
     el.querySelector('.radar-marker-img').addEventListener('click', (e) => {
       e.stopPropagation();
+      if (_extenderPicking) { _extenderTap(sp.id); return; }
       // If it's already a real in-range marker, open its catch screen.
       const real = _markers.get(sp.id);
       if (real) { openBattleScreen(real.spawn); return; }
@@ -23601,8 +23840,9 @@
         .setLngLat([sp.lng, sp.lat]).addTo(_overlayMap);
       rec = { marker, el, spawn: sp };
       _radarMarkers.set(sp.id, rec);
-    } else if (rec.spawn.lat !== sp.lat || rec.spawn.lng !== sp.lng) {
-      // A snapped spawn moved (its snap setting or the map data changed).
+    } else if (rec.spawn.lat !== sp.lat || rec.spawn.lng !== sp.lng || rec.spawn.expireMs !== sp.expireMs) {
+      // A snapped spawn moved (its snap setting or the map data changed),
+      // or an Extender gave it a later end (the countdown reads rec.spawn).
       rec.marker.setLngLat([sp.lng, sp.lat]);
       rec.spawn = sp;
     }
@@ -23649,9 +23889,13 @@
       // Art-only (Settings) hands the search its filter; off, it's the
       // same call as always.
       const keep = _artOnlyKeep();
-      const near = keep
+      let near = keep
         ? global.Spawns.nearestRadar(center.lat, center.lng, RADAR_COUNT, undefined, keep)
         : global.Spawns.nearestRadar(center.lat, center.lng, RADAR_COUNT);
+      // Extender: extended targets always stay on the radar (on top of
+      // the nearest ones), with their extended countdown.
+      const ext = _extendedSpawns(now);
+      if (ext.length) near = _withExtended(near, ext);
       const desired = new Set();
       for (const sp of near) {
         if (caught.has(sp.id) || sp.expireMs <= now) continue;
@@ -25869,6 +26113,7 @@
     rerenderRadar: rerenderRadarMarkers,
     applyArtOnly,
     applyCompletionFirst,
+    getExtendedSpawns, setExtendedSpawns,
     // Collection persistence now lives in IndexedDB (creature-collection-v1).
     // ready() resolves when the in-memory caches have hydrated + the
     // one-time localStorage→IDB migration has run. Export/import in
