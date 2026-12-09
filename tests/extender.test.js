@@ -129,6 +129,11 @@ const saved = (env) => JSON.parse(env.store.get('cc.extendedSpawns.v1') || '{}')
   ok(e2.expireMs === NOW + 18 * H, 'second use stacks: another 8 h on the extended end');
   ok(e2.speciesA === 10, 'the copy keeps the species it had (community day can\'t swap it)');
   ok(saved(env)['E:1:2:3:0'].expireMs === NOW + 18 * H, 'stored in cc.extendedSpawns.v1');
+  // Legendaries are radar targets too: the copy keeps what makes them one
+  // (gold outline, 10× shiny, 50 candy all read spawn.legendary / the L: id).
+  const leg = env.ctx.extendSpawn(spawn('L:9:9:83181:0', 9, { legendary: true, evolved: undefined, speciesA: 146 }));
+  ok(leg.legendary === true && leg.speciesA === 146 && leg.expireMs === NOW + 17 * H && saved(env)['L:9:9:83181:0'].legendary === true,
+    'a legendary extends the same way and stays a legendary');
 }
 
 // ── Running out, merging, catching ──
@@ -229,8 +234,31 @@ ok(/function markSpawnCaught\(spawnId\) \{[^}]*_forgetExtended\(spawnId\);/.test
 // ── Wiring ──
 ok(/<button class="bag-craft bag-incense" type="button">Incense<\/button>`\n\s*\+ `<button class="bag-craft bag-recipes" type="button">Craft<\/button>`/.test(src),
   'the bag has Craft right after Incense');
-ok(/case 'recipes':\s*renderRecipes\(\);/.test(src) && /querySelector\('\.recipes-back'\)\.addEventListener\('click', popView\)/.test(src),
-  'the Craft view is on the view stack (Back pops it)');
+ok(/case 'recipes':\s*renderRecipes\(top\.item\);/.test(src) && /querySelector\('\.recipes-back'\)\.addEventListener\('click', popView\)/.test(src),
+  'the Craft view is on the view stack (Back pops it), frames carry the recipe');
+
+// ── Craft menu → recipe ──
+{
+  const env = makeEnv({ candy: { 150: 12, 144: 3 }, bag: { extender: 2 } });
+  const ctx = env.ctx;
+  const pushed = [];
+  ctx.pushView = (f) => pushed.push(f);
+  const handlers = [];
+  const body = { innerHTML: '', querySelectorAll: (sel) => (sel === '.recipe-open'
+    ? [{ dataset: { item: 'extender' }, addEventListener: (ev, fn) => handlers.push(fn) }] : []) };
+  const title = { textContent: 'Craft' };
+  ctx.document.querySelector = (sel) => (/recipes-body/.test(sel) ? body : /subview-title/.test(sel) ? title : null);
+  ctx.renderRecipes();
+  ok(title.textContent === 'Craft' && /class="bag-row recipe-open" data-item="extender"/.test(body.innerHTML)
+    && /Costs 5 candy from one legendary/.test(body.innerHTML) && /×2/.test(body.innerHTML) && !/candy-row/.test(body.innerHTML),
+    'menu: one row per recipe (name, cost, how many you have), no candy choices yet');
+  handlers[0]();
+  ok(pushed.length === 1 && pushed[0].view === 'recipes' && pushed[0].item === 'extender', 'tapping it pushes the recipe as its own frame');
+  ctx.renderRecipes('extender');
+  ok(title.textContent === 'Extender' && /Adds 8 hours/.test(body.innerHTML) && /×2/.test(body.innerHTML)
+    && (body.innerHTML.match(/class="candy-row"/g) || []).length === 2 && !/recipe-open/.test(body.innerHTML),
+    'recipe: the Extender with its count on top, then the legendary candy to pay with');
+}
 ok(/if \(_extenderPicking\) \{ _extenderTap\(sp\.id\); return; \}/.test(src)
   && /if \(_extenderPicking\) \{ _extenderTap\(spawn\.id\); return; \}/.test(src),
   'blips and in-range markers both route taps to the Extender while picking');

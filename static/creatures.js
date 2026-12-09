@@ -5171,17 +5171,37 @@
     _extenderBarTimer = setTimeout(_stopExtender, 2500);
   }
 
-  function renderRecipes() {
+  // Bag → Craft. The menu lists what can be crafted (CRAFT_RECIPES: item
+  // key + a one-line cost); tapping one opens it in the same view, as its
+  // own stack frame { view: 'recipes', item }, so Back returns to the menu.
+  const CRAFT_RECIPES = [
+    { item: 'extender', cost: 'Costs ' + EXTENDER_CANDY + ' candy from one legendary' },
+  ];
+  function renderRecipes(item) {
     const body = document.querySelector('#creatureInventory .recipes-body');
     if (!body) return;
-    const have = readBag().extender || 0;
+    const title = document.querySelector('#creatureInventory .recipes-view .subview-title');
+    const bag = readBag();
+    // An item card: in the menu (extra = its cost line) it opens the recipe.
+    const card = (key, extra) => `<div class="bag-row${extra ? ' recipe-open' : ''}"${extra ? ` data-item="${escapeHtml(key)}"` : ''}>`
+      + `<img class="bag-icon" src="${escapeHtml(ITEMS[key].icon)}" alt="">`
+      + `<div class="bag-info"><div class="bag-name">${escapeHtml(ITEMS[key].name)}</div>`
+      + `<div class="bag-desc">${escapeHtml(extra || ITEMS[key].desc)}</div></div>`
+      + `<div class="bag-row-right"><div class="bag-count">×${bag[key] || 0}</div></div>`
+      + (extra ? `<span class="recipe-go" aria-hidden="true">›</span>` : '') + `</div>`;
+    if (!item) {
+      if (title) title.textContent = 'Craft';
+      body.innerHTML = `<div class="bag-list">` + CRAFT_RECIPES.map((r) => card(r.item, r.cost)).join('') + `</div>`;
+      body.querySelectorAll('.recipe-open').forEach((row) => row.addEventListener('click', () =>
+        pushView({ view: 'recipes', item: row.dataset.item })));
+      return;
+    }
+    // A recipe: the item (with how many you have) on top, then what to pay
+    // with. Only the Extender so far: 5 from one legendary's candy.
+    if (title) title.textContent = ITEMS[item].name;
     const piles = _legendaryCandyPiles();
-    let h = `<div class="bag-row">`
-      + `<img class="bag-icon" src="${escapeHtml(ITEMS.extender.icon)}" alt="">`
-      + `<div class="bag-info"><div class="bag-name">Extender</div>`
-      + `<div class="bag-desc">${escapeHtml(ITEMS.extender.desc)}</div></div>`
-      + `<div class="bag-row-right"><div class="bag-count">×${have}</div></div></div>`;
-    h += `<div class="bag-section">Costs ${EXTENDER_CANDY} candy from one legendary</div>`;
+    let h = card(item);
+    h += `<div class="bag-section">${escapeHtml(CRAFT_RECIPES.find((r) => r.item === item).cost)}</div>`;
     if (!piles.length) {
       h += `<div class="bag-empty">No legendary candy yet. Catching a legendary earns some.</div>`;
     } else {
@@ -5198,7 +5218,7 @@
     }
     body.innerHTML = h;
     body.querySelectorAll('.recipe-craft').forEach((btn) => btn.addEventListener('click', () => {
-      if (craftExtender(btn.dataset.root)) renderRecipes();
+      if (craftExtender(btn.dataset.root)) renderRecipes(item);
     }));
   }
 
@@ -8871,8 +8891,14 @@
       #creatureInventory .craft-view.show { display: flex; flex-direction: column; }
       #creatureInventory .recipes-view { display: none; }
       #creatureInventory .recipes-view.show { display: flex; flex-direction: column; }
-      /* Craft (recipes) view: the bag's rows; Craft greys out when short. */
+      /* Craft (recipes) view: the bag's rows; Craft greys out when short.
+         Menu rows open their recipe (the › says so). */
       #creatureInventory .recipes-view .candy-row .bag-use { margin-left: 4px; }
+      #creatureInventory .recipe-open { cursor: pointer; }
+      #creatureInventory .recipe-open .recipe-go {
+        align-self: center; margin-left: -2px; font-size: 22px; line-height: 1;
+        color: var(--ui-muted, #666);
+      }
       #creatureInventory .bag-use:disabled { opacity: 0.4; cursor: default; transform: none; }
       /* ── Focus mode ── */
       #creatureInventory .focus-view,
@@ -12941,7 +12967,7 @@
         panel.querySelector('.craft-view').classList.add('show');
         return;
       case 'recipes':
-        renderRecipes();
+        renderRecipes(top.item);
         panel.querySelector('.recipes-view').classList.add('show');
         return;
       case 'focus':
