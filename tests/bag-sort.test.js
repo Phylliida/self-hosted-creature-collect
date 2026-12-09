@@ -1,7 +1,7 @@
 // Tests bag item ordering (_bagEntryRank / _sortedBagEntries in
-// static/creatures.js): incense first, then evolution items, then poké
-// balls, then anything else — alphabetical by name inside a category
-// (counts don't move items around).
+// static/creatures.js): pass, berries, incense, craftables (the Extender),
+// evolution items, poké balls, then anything else — alphabetical by name
+// inside a category (counts don't move items around).
 // Also (section 5) that every evolution item the default pack ships art
 // for has a bag entry, and that the bag reads item info through
 // getItemMeta (pack paintbrushes, IF2-only items) — KINGSROCK, METALCOAT,
@@ -52,6 +52,7 @@ const ITEMS = {
   FIRESTONE: { name: 'Fire Stone', evoItem: true },
   incense_fire: { name: 'Fire Incense', incenseType: 'FIRE' },
   incense_water: { name: 'Water Incense', incenseType: 'WATER' },
+  extender: { name: 'Extender', craftable: true },
 };
 // Pack items (registerPackItems) live outside ITEMS.
 const PACK_ITEMS = { neo_paintbrush_red: { name: 'Red Paintbrush', evoItem: true } };
@@ -72,10 +73,11 @@ const sorted = (bag) => vm.runInContext('_sortedBagEntries(__bag)', Object.assig
 ok(rank('community_pass') === 0, '1: the community day pass is rank 0 (always on top)');
 ok(rank('candy_berry') === 1, '1: berries are rank 1');
 ok(rank('incense_fire') === 2, '1: incense is rank 2');
-ok(rank('THUNDERSTONE') === 3, '1: evo item is rank 3');
-ok(rank('poke_ball') === 4, '1: poké ball is rank 4');
-ok(rank('test_orb') === 5, '1: other item is rank 5');
-ok(rank('totally_unknown_key') === 5, '1: unknown key falls to rank 5');
+ok(rank('extender') === 3, '1: craftables (the Extender) are rank 3');
+ok(rank('THUNDERSTONE') === 4, '1: evo item is rank 4');
+ok(rank('poke_ball') === 5, '1: poké ball is rank 5');
+ok(rank('test_orb') === 6, '1: other item is rank 6');
+ok(rank('totally_unknown_key') === 6, '1: unknown key falls to rank 6');
 
 // ── 2. Full ordering across categories ──
 {
@@ -91,21 +93,23 @@ ok(rank('totally_unknown_key') === 5, '1: unknown key falls to rank 5');
     calm_berry: 1,
     community_pass: 2,
     candy_berry: 1,
+    extender: 2,
   });
   const keys = entries.map(([k]) => k);
   ok(JSON.stringify(keys) === JSON.stringify([
     'community_pass',                  // the pass, always on top
     'calm_berry', 'candy_berry',       // berries: same count → name asc
     'incense_fire', 'incense_water',   // incense: same count → name asc
+    'extender',                        // craftables
     'FIRESTONE', 'THUNDERSTONE',       // evo: same count → name asc (Fire < Thunder)
     'great_ball', 'poke_ball',         // balls: name asc (Great < Poké)
     'test_orb',                        // other, last
-  ]), '2: ordered pass → berries → incense → evo → balls → other, by name within each');
+  ]), '2: ordered pass → berries → incense → craftables → evo → balls → other, by name within each');
   ok(!keys.includes('incense_grass'), '2: zero-count entry filtered out');
   // The list's section headers: one per category present, in order.
   const secs = sections(entries);
   ok(JSON.stringify(secs.map((s) => s.label))
-     === JSON.stringify(['Passes', 'Berries', 'Incense', 'Evolution items', 'Poké Balls', 'Other']),
+     === JSON.stringify(['Passes', 'Berries', 'Incense', 'Craftables', 'Evolution items', 'Poké Balls', 'Other']),
      '2: a header per category, in list order (' + secs.map((s) => s.label) + ')');
   ok(JSON.stringify(secs.map((s) => s.entries.map(([k]) => k)).flat()) === JSON.stringify(keys),
      '2: the sections hold every entry, in the same order');
@@ -130,7 +134,7 @@ ok(rank('totally_unknown_key') === 5, '1: unknown key falls to rank 5');
 
 // ── 5. Every evolution item gets a bag entry ──
 {
-  ok(rank('neo_paintbrush_red') === 3, '5: pack paintbrush ranks with evolution items');
+  ok(rank('neo_paintbrush_red') === 4, '5: pack paintbrush ranks with evolution items');
   const keys = sorted({ neo_paintbrush_red: 1, THUNDERSTONE: 1, FIRESTONE: 1 }).map(([k]) => k);
   ok(JSON.stringify(keys) === JSON.stringify(['FIRESTONE', 'neo_paintbrush_red', 'THUNDERSTONE']),
     '5: pack items sort by display name (Fire < Red < Thunder) — got ' + keys.join(','));

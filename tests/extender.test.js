@@ -56,12 +56,21 @@ function makeEnv(opts = {}) {
   const bar = { cls: new Set(), hint: { textContent: '' }, cancel: { style: {}, addEventListener() {} } };
   bar.classList = { add: (c) => bar.cls.add(c), remove: (c) => bar.cls.delete(c) };
   bar.querySelector = () => bar.hint;
+  // The panel + its scrolling sheet, and the catch screen (for the return to the bag).
+  const sheet = { scrollTop: opts.scrollY || 0 };
+  const panel = { cls: new Set(opts.panelOpen ? ['show'] : []), querySelector: () => sheet };
+  panel.classList = { add: (c) => panel.cls.add(c), remove: (c) => panel.cls.delete(c), contains: (c) => panel.cls.has(c) };
+  const battle = { classList: { contains: () => !!opts.battleOpen } };
   const ctx = {
     Date: { now: () => NOW },
     JSON, Math, Object, Map, Set, encodeURIComponent, String, Number,
     setTimeout: () => 1, clearTimeout: () => {},
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
-    document: { getElementById: (id) => (id === 'extenderBar' ? bar : id === 'extenderCancelBtn' ? bar.cancel : null), querySelector: () => null },
+    document: {
+      getElementById: (id) => (id === 'extenderBar' ? bar : id === 'extenderCancelBtn' ? bar.cancel
+        : id === 'creatureInventory' ? panel : id === 'battleScreen' ? battle : null),
+      querySelector: (sel) => (/\.sheet/.test(sel) ? sheet : null),
+    },
     alert: (m) => calls.alerts.push(m),
     ITEMS: {},
     CANDY_SHEET_COLS: 10, CANDY_CELL_PX: 40,
@@ -74,17 +83,19 @@ function makeEnv(opts = {}) {
     readBag: () => Object.assign({}, bag),
     grantItem: (k, n) => { bag[k] = (bag[k] || 0) + n; },
     consumeItem: (k, n) => { if ((bag[k] || 0) < n) return false; bag[k] -= n; if (!bag[k]) delete bag[k]; return true; },
-    hide: () => { calls.hide++; },
+    hide: () => { calls.hide++; panel.cls.delete('show'); },
     _radarActive: !!opts.radarOn,
     setRadarActive: (on) => { calls.radarOn++; ctx._radarActive = on; },
     refreshRadarMarkers: () => { calls.radar++; },
     _refreshSpawnsNow: () => { calls.refresh++; },
     fmtRemain: (ms) => Math.floor(ms / H) + 'h',
     _radarMarkers: new Map(),
+    _viewStack: [{ view: 'browse' }, { view: 'bag' }],
+    applyTopView: () => { calls.apply = (calls.apply || 0) + 1; },
   };
   vm.createContext(ctx);
   vm.runInContext(block, ctx);
-  return { ctx, store, candy, bag, calls, bar };
+  return { ctx, store, candy, bag, calls, bar, panel, sheet };
 }
 const spawn = (id, endH, extra) => Object.assign({ id, lat: 45.5, lng: -73.56, speciesA: 10, speciesB: 20,
   startMs: NOW - H, expireMs: NOW + endH * H, evolved: true }, extra || {});
@@ -210,6 +221,40 @@ ok(/function markSpawnCaught\(spawnId\) \{[^}]*_forgetExtended\(spawnId\);/.test
   ok(e3.calls.radarOn === 0, 'the radar is left alone when it\'s already on');
   e3.ctx._stopExtender();
   ok(e3.ctx._extenderPicking === false && !e3.bar.cls.has('show') && e3.bag.extender === 1, 'Cancel: nothing spent');
+}
+
+// ── Back to the bag, scrolled where it was ──
+{
+  // Cancel: the bag reopens at the same scroll.
+  const env = makeEnv({ bag: { extender: 1 }, radarOn: true, panelOpen: true, scrollY: 640 });
+  env.ctx.startExtender();
+  ok(!env.panel.cls.has('show'), 'Use closes the panel');
+  env.sheet.scrollTop = 0;   // (a hidden sheet doesn't keep its scroll)
+  env.ctx._stopExtender();
+  ok(env.panel.cls.has('show') && env.calls.apply === 1 && env.sheet.scrollTop === 640,
+    'Cancel: back in the bag (re-rendered), at the scroll it had');
+  // A pick: the confirmation, then (timer) back to the bag the same way.
+  const e2 = makeEnv({ bag: { extender: 1 }, radarOn: true, panelOpen: true, scrollY: 300 });
+  let fire = null;
+  e2.ctx.setTimeout = (fn) => { fire = fn; return 1; };
+  e2.ctx.startExtender();
+  e2.ctx._radarMarkers.set('E:r', { spawn: spawn('E:r', 3) });
+  e2.ctx._extenderTap('E:r');
+  ok(!e2.panel.cls.has('show') && typeof fire === 'function', 'a pick: the map stays up for the confirmation');
+  e2.sheet.scrollTop = 0;
+  fire();
+  ok(e2.panel.cls.has('show') && e2.sheet.scrollTop === 300 && e2.bag.extender === undefined,
+    '…then back to the bag at its scroll, one Extender fewer');
+  // Moved on meanwhile: no yanking back.
+  const e3 = makeEnv({ bag: { extender: 1 }, radarOn: true, panelOpen: true });
+  e3.ctx.startExtender();
+  e3.ctx._viewStack = [{ view: 'browse' }];   // opened the panel: a fresh stack
+  e3.ctx._stopExtender();
+  ok(!e3.panel.cls.has('show') && !e3.calls.apply, 'not if the panel was opened elsewhere meanwhile (the stack moved on)');
+  const e4 = makeEnv({ bag: { extender: 1 }, radarOn: true, panelOpen: true, battleOpen: true });
+  e4.ctx.startExtender();
+  e4.ctx._stopExtender();
+  ok(!e4.panel.cls.has('show'), 'not over a catch screen');
 }
 
 // ── Save import ──

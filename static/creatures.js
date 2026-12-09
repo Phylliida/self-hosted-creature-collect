@@ -5035,6 +5035,7 @@
       "<path d='M31.6 17.3V22.7M28.9 20H34.3' stroke='#ffffff' stroke-width='1.9' stroke-linecap='round'/>" +
       "</svg>"),
     extender: true,   // bag Use button (renderBag)
+    craftable: true,  // the bag's Craftables section (_bagEntryRank)
   };
 
   let _extended = null;   // id -> spawn copy (expireMs = the extended end), lazily read
@@ -5124,9 +5125,11 @@
 
   // Using one: close the panel, make sure the radar is on, and wait for a
   // tap on a radar target (its blip, or its real marker once in range).
-  // The Extender is only spent when a target is actually picked.
+  // The Extender is only spent when a target is actually picked. Picking
+  // ends (Cancel, or a pick) back in the bag, scrolled where it was.
   let _extenderPicking = false;
   let _extenderBarTimer = null;
+  let _extenderReturn = null;   // { frame, scrollY } of the bag Use came from
   function _extenderBar(text, picking) {
     const bar = document.getElementById('extenderBar');
     if (!bar) return;
@@ -5143,6 +5146,8 @@
   }
   function startExtender() {
     if ((readBag().extender || 0) < 1) { alert('You have no Extenders.'); return; }
+    const sheet = document.querySelector('#creatureInventory .sheet');
+    _extenderReturn = { frame: _viewStack[_viewStack.length - 1], scrollY: sheet ? sheet.scrollTop : 0 };
     hide();
     if (!_radarActive) setRadarActive(true);
     _extenderPicking = true;
@@ -5153,6 +5158,23 @@
     if (_extenderBarTimer) { clearTimeout(_extenderBarTimer); _extenderBarTimer = null; }
     const bar = document.getElementById('extenderBar');
     if (bar) bar.classList.remove('show');
+    _extenderBackToBag();
+  }
+  // Reopen the bag Use came from (re-rendered: one fewer Extender) at its
+  // scroll. Not if the player has moved on meanwhile: the panel is open,
+  // its stack changed (opening it resets to the collection), or a catch
+  // screen is up.
+  function _extenderBackToBag() {
+    const r = _extenderReturn;
+    _extenderReturn = null;
+    const panel = document.getElementById('creatureInventory');
+    if (!r || !panel || panel.classList.contains('show') || _viewStack[_viewStack.length - 1] !== r.frame) return;
+    const battle = document.getElementById('battleScreen');
+    if (battle && battle.classList.contains('show')) return;
+    applyTopView();
+    panel.classList.add('show');
+    const sheet = panel.querySelector('.sheet');
+    if (sheet) sheet.scrollTop = r.scrollY;
   }
   // A tap while picking. Radar targets get the extension; anything else
   // just gets a nudge, and picking goes on.
@@ -5167,8 +5189,9 @@
     _extenderPicking = false;
     refreshRadarMarkers(true);
     _refreshSpawnsNow();
+    // A moment to see it on the map, then back to the bag.
     _extenderBar('Extended: ' + fmtRemain(ext.expireMs - Date.now()) + ' left', false);
-    _extenderBarTimer = setTimeout(_stopExtender, 2500);
+    _extenderBarTimer = setTimeout(_stopExtender, 1500);
   }
 
   // Bag → Craft. The menu lists what can be crafted (CRAFT_RECIPES: item
@@ -9716,6 +9739,12 @@
       #creatureInventory .craft-orb-count {
         flex: none; font-size: clamp(9px, 2.7vw, 11px); color: var(--ui-muted, #666); white-space: nowrap;
       }
+      /* The bag's incense: the same grid, in the scrolling list (rows size
+         to their orbs instead of sharing a fitted sheet), empty ones faded. */
+      #creatureInventory .bag-incense-hint { margin: 0 0 2px; }
+      #creatureInventory .bag-incense-grid { grid-template-rows: none; padding: 0; }
+      #creatureInventory .bag-incense-grid .craft-orb-img { flex: none; height: 44px; }
+      #creatureInventory .bag-incense-grid .craft-orb:disabled { opacity: 0.4; cursor: default; transform: none; }
       #creatureInventory .craft-chosen { text-align: center; margin: 0 0 10px; }
       #creatureInventory .craft-chip {
         display: inline-flex; align-items: center; gap: 6px;
@@ -14456,12 +14485,14 @@
     if (meta.communityDay) return 0;        // community day pass
     if (meta.bonusIncense) return 1;        // berries
     if (meta.incenseType) return 2;         // incense
-    if (meta.evoItem) return 3;             // evolution items (incl. pack paintbrushes)
-    if (meta.catchShakeRate) return 4;      // poké balls
-    return 5;                               // everything else
+    if (meta.craftable) return 3;           // crafted items (Bag → Craft: the Extender)
+    if (meta.evoItem) return 4;             // evolution items (incl. pack paintbrushes)
+    if (meta.catchShakeRate) return 5;      // poké balls
+    return 6;                               // everything else
   }
   // Bag entries ([key, count]) with empties dropped, ordered by
-  // category (pass → berries → incense → evo → balls → other), then
+  // category (pass → berries → incense → craftables → evo → balls →
+  // other), then
   // display name — not count, so items keep their place as counts
   // change. Pulled out of renderBag so it can be unit-tested.
   function _sortedBagEntries(bag) {
@@ -14477,7 +14508,7 @@
       });
   }
   // The bag list's tiny section headers, one per _bagEntryRank category.
-  const BAG_SECTION_LABELS = ['Passes', 'Berries', 'Incense', 'Evolution items', 'Poké Balls', 'Other'];
+  const BAG_SECTION_LABELS = ['Passes', 'Berries', 'Incense', 'Craftables', 'Evolution items', 'Poké Balls', 'Other'];
   // Sorted entries split into their categories, in order:
   // [{ label, entries: [[key, count], …] }, …] — only the ones present.
   function _bagSections(entries) {
@@ -14553,7 +14584,7 @@
       if (gb) gb.addEventListener('click', showGifts);
       const rb = body.querySelector('.bag-recipes');
       if (rb) rb.addEventListener('click', () => pushView({ view: 'recipes' }));
-      body.querySelectorAll('.bag-use').forEach((btn) => {
+      body.querySelectorAll('.bag-incense-orb').forEach((btn) => {
         btn.addEventListener('click', () => _confirmUseIncense(btn.dataset.incense));
       });
       body.querySelectorAll('.bag-use-community').forEach((btn) => {
@@ -14586,20 +14617,18 @@
       const iconHtml = meta.icon
         ? `<img class="bag-icon" src="${escapeHtml(meta.icon)}" alt="">`
         : '';
-      const useBtn = meta.incenseType
-        ? `<button class="bag-use" type="button" data-incense="${escapeHtml(meta.incenseType)}">Use</button>`
-        : (meta.communityDay
-          ? `<button class="bag-use bag-use-community" type="button">Use</button>`
-          : (meta.bonusIncense
-            ? `<button class="bag-use bag-use-bonus" type="button" data-bonus="${escapeHtml(key)}">Use</button>`
-            : (meta.extender
-              ? `<button class="bag-use bag-use-extender" type="button">Use</button>`
-              : '')));
+      const useBtn = meta.communityDay
+        ? `<button class="bag-use bag-use-community" type="button">Use</button>`
+        : (meta.bonusIncense
+          ? `<button class="bag-use bag-use-bonus" type="button" data-bonus="${escapeHtml(key)}">Use</button>`
+          : (meta.extender
+            ? `<button class="bag-use bag-use-extender" type="button">Use</button>`
+            : ''));
       const descHtml = meta.communityDay
         ? _communityPassDescHtml()
         : (meta.desc ? `<div class="bag-desc">${escapeHtml(meta.desc)}</div>` : '');
       return `
-        <div class="bag-row${meta.incenseType ? ' bag-row-incense' : ''}">
+        <div class="bag-row">
           ${iconHtml}
           <div class="bag-info">
             <div class="bag-name">${escapeHtml(meta.name)}</div>
@@ -14612,8 +14641,20 @@
         </div>
       `;
     };
+    // Incense is one grid of every type (Craft incense's layout, so each
+    // type is always in the same place), with what it does said once.
+    const incenseGrid = () => `<div class="craft-hint bag-incense-hint">Each burns for 30 min: extra pokémon of its type,`
+      + ` with double the shiny rate. Tap one to use it.</div><div class="craft-grid bag-incense-grid">`
+      + ALL_TYPES.map((t) => {
+        const n = bag[_incenseKey(t)] || 0;
+        return `<button class="craft-orb bag-incense-orb" type="button" data-incense="${t}"${n ? '' : ' disabled'}>`
+          + `<img class="craft-orb-img" src="${escapeHtml(_incenseIcon(t))}" alt="">`
+          + `<span class="craft-orb-name">${escapeHtml(global.Types.displayName(t))}</span>`
+          + `<span class="craft-orb-count">×${n}</span></button>`;
+      }).join('') + `</div>`;
     const rows = _bagSections(entries).map((sec) =>
-      `<div class="bag-section">${escapeHtml(sec.label)}</div>` + sec.entries.map(row).join('')).join('');
+      `<div class="bag-section">${escapeHtml(sec.label)}</div>`
+      + ((getItemMeta(sec.entries[0][0]) || {}).incenseType ? incenseGrid() : sec.entries.map(row).join(''))).join('');
     body.innerHTML = craftBtnHtml + bannerHtml + `
       <div class="bag-subtitle">${escapeHtml(subtitle)}</div>
       <div class="bag-list">${rows}</div>
